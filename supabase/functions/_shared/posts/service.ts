@@ -178,7 +178,7 @@ export async function makeCover(m: Member, post: Post, instruction?: string): Pr
   const cfg = await aiConfig(m);
   const refs = await coverRefsFor(m.user_id);
   const prompt = await track(m.user_id, post.id, 'cover_prompt', () =>
-    respond(cfg, { system: P.coverPrompt(m), user: P.coverRequest(post.text, post.cover_prompt, instruction) }),
+    respond(cfg, { system: P.coverPrompt(m), user: P.coverRequest(post.text, post.cover_prompt, instruction, refs.length) }),
   );
   const img = await track(m.user_id, post.id, 'cover_image', () => image(cfg, prompt.text, refs));
   // No re-encoding: sharp is not available in Edge Functions and CPU is capped at 2 s.

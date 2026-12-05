@@ -79,8 +79,8 @@ export async function sendPhotoHtml(chatId: number | string, file: TgFile, capti
   }
 }
 
-export const editMessageText = (chatId: number, messageId: number, text: string) =>
-  tg('editMessageText', { chat_id: chatId, message_id: messageId, text });
+export const editMessageText = (chatId: number, messageId: number, text: string, extra: Record<string, unknown> = {}) =>
+  tg('editMessageText', { chat_id: chatId, message_id: messageId, text, ...extra });
 
 export const answerCallbackQuery = (id: string, text?: string) =>
   tg('answerCallbackQuery', { callback_query_id: id, ...(text ? { text } : {}) });

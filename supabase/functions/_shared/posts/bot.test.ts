@@ -29,6 +29,7 @@ vi.mock('./service.ts', () => {
     publish: vi.fn(),
     makeCover: vi.fn(),
     coverFile: vi.fn(),
+    coverUrl: vi.fn((path: string) => `https://cdn/${path}`),
     transcribeVoice: vi.fn(),
     getOwnedPost: vi.fn(),
     postForChat: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock('./telegram.ts', () => ({
   sendPhoto: vi.fn().mockResolvedValue({ message_id: 11 }),
   sendChatAction: vi.fn(),
   answerCallbackQuery: vi.fn(),
-  editMessageText: vi.fn(),
+  editMessageText: vi.fn().mockResolvedValue({}),
   downloadFile: vi.fn(),
 }));
 
@@ -248,6 +249,44 @@ describe('handleUpdate', () => {
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     const texts = vi.mocked(telegram.sendHtml).mock.calls.map((c) => c[1]);
     expect(texts.some((t) => t.includes('Проверка') && t.includes('💰 Всего за пост: $0,31'))).toBe(true);
+  });
+
+  it('puts the cover into the post message and updates the cost under «Проверка»', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.getOwnedPost).mockResolvedValue(post);
+    vi.mocked(service.makeCover).mockResolvedValue({
+      ...post,
+      check_text: 'Проверка (не для публикации):\n- факт',
+      cover_path: 'c.png',
+      tg_chat_id: 100,
+      tg_post_message_id: 10,
+    });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.21, unpriced: 0 });
+    await runJob({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id, costMessageId: 12 });
+    expect(telegram.editMessageText).toHaveBeenCalledWith(
+      100,
+      10,
+      expect.stringContaining('Пост'),
+      expect.objectContaining({
+        parse_mode: 'HTML',
+        link_preview_options: { url: 'https://cdn/c.png', prefer_large_media: true, show_above_text: true },
+      }),
+    );
+    const costEdit = vi.mocked(telegram.editMessageText).mock.calls.find((c) => c[1] === 12)!;
+    expect(costEdit[2]).toContain('💰 Всего за пост: $0,21');
+    expect(costEdit[2].match(/Проверка/g)).toHaveLength(1);
+    expect(telegram.sendPhoto).not.toHaveBeenCalled();
+  });
+
+  it('writes the «Проверка» heading once and passes the message with the cost to the cover job', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue({ ...post, check_text: 'Проверка (не для публикации):\n- факт' });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.06, unpriced: 0 });
+    vi.mocked(telegram.sendHtml).mockResolvedValueOnce({ message_id: 10 }).mockResolvedValueOnce({ message_id: 12 });
+    await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
+    const check = vi.mocked(telegram.sendHtml).mock.calls[1][1];
+    expect(check.match(/Проверка/g)).toHaveLength(1);
+    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id, costMessageId: 12 });
   });
 
   it('puts the running total on the cover caption', async () => {

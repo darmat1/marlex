@@ -1,6 +1,6 @@
 import * as access from './access.ts';
 import { background, env, requireEnv } from './env.ts';
-import { chunks, costLine, toTelegramHtml, usd } from './format.ts';
+import { checkMessage, chunks, costLine, toTelegramHtml, usd } from './format.ts';
 import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply, withQuotedMaterial } from './group.ts';
 import { NoCreditsError } from './openrouter.ts';
 import { sameSecret } from './secrets.ts';
@@ -55,7 +55,7 @@ export type Job = { userId: string; chatId: number } & (
   | { kind: 'topics' }
   | { kind: 'edit'; postId: string; instruction: string }
   | { kind: 'factcheck'; postId: string }
-  | { kind: 'cover'; postId: string; instruction?: string }
+  | { kind: 'cover'; postId: string; instruction?: string; costMessageId?: number }
 );
 
 const AUDIO_FORMATS: Record<string, string> = {
@@ -89,8 +89,16 @@ export function userMessage(err: unknown): string {
 
 type Button = { text: string; callback_data: string };
 const postKeyboard = (id: string) => ({
-  inline_keyboard: [[{ text: '🔎 Фактчек', callback_data: `fc:${id}` }, { text: '📢 В канал', callback_data: `pub:${id}` }]],
+  inline_keyboard: [
+    [
+      { text: '🔎 Фактчек', callback_data: `fc:${id}` },
+      { text: '🔄 Обложка', callback_data: `cov:${id}` },
+      { text: '📢 В канал', callback_data: `pub:${id}` },
+    ],
+  ],
 });
+/** The cover as a large preview above the post text: one message, like the channel post (see publish). */
+const coverPreview = (path: string) => ({ url: service.coverUrl(path), prefer_large_media: true, show_above_text: true });
 const coverKeyboard = (id: string) => ({ inline_keyboard: [[{ text: '🔄 Перерисовать', callback_data: `cov:${id}` }]] });
 const topicsKeyboard = (ns: number[]) => ({
   inline_keyboard: ns.reduce<Button[][]>((rows, n, i) => {
@@ -149,14 +157,17 @@ async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise
 }
 
 async function deliverPost(chatId: number, post: service.Post) {
-  const sent = await sendLong(chatId, post.text, { reply_markup: postKeyboard(post.id) });
+  const sent = await sendLong(chatId, post.text, {
+    reply_markup: postKeyboard(post.id),
+    ...(post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {}),
+  });
   await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
-  const cost = await costFooter(post);
-  if (post.check_text) await sendLong(chatId, `**Проверка (не для публикации)**\n${post.check_text}${cost ? `\n\n${cost}` : ''}`);
-  else if (cost) await sendMessage(chatId, cost);
+  const info = checkMessage(post.check_text, await costFooter(post));
+  const infoSent = info ? await sendLong(chatId, info) : null;
   if (!post.cover_path) {
-    await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id }).catch((err) =>
-      sendMessage(chatId, 'Обложка: ' + userMessage(err)),
+    // The cover job refreshes the cost in this message once the image is paid for.
+    await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id, ...(infoSent ? { costMessageId: infoSent.message_id } : {}) }).catch(
+      (err) => sendMessage(chatId, 'Обложка: ' + userMessage(err)),
     );
   }
 }
@@ -189,10 +200,27 @@ export async function runJob(job: Job): Promise<void> {
       return;
     }
     const updated = await service.makeCover(m, post, job.instruction);
-    const caption = await costFooter(post);
+    const cost = await costFooter(post);
+    if (updated.tg_chat_id === chatId && updated.tg_post_message_id) {
+      try {
+        await editMessageText(chatId, updated.tg_post_message_id, toTelegramHtml(updated.text), {
+          parse_mode: 'HTML',
+          reply_markup: postKeyboard(post.id),
+          link_preview_options: coverPreview(updated.cover_path!),
+        });
+        if (job.costMessageId) {
+          await editMessageText(chatId, job.costMessageId, toTelegramHtml(checkMessage(updated.check_text, cost)), { parse_mode: 'HTML' }).catch(
+            (err) => console.error('[posts-bot] cost edit', err),
+          );
+        }
+        return;
+      } catch (err) {
+        console.error('[posts-bot] cover into post', err); // fall through: send the cover on its own
+      }
+    }
     const sent = await sendPhoto(chatId, await service.coverFile(updated.cover_path!), {
       reply_markup: JSON.stringify(coverKeyboard(post.id)),
-      ...(caption ? { caption } : {}),
+      ...(cost ? { caption: cost } : {}),
     });
     await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_cover_message_id: sent.message_id });
   } catch (err) {
