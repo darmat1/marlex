@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "hono": "npm:hono@4.13.3",
+    "hono/": "npm:/hono@4.13.3/"
+  }
+}
