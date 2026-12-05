@@ -33,3 +33,7 @@ lerna-debug.log*
 scratch/
 *.swp
 *.swo
+
+# Supabase CLI state and local function secrets
+supabase/.temp/
+supabase/.env*

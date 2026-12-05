@@ -11,6 +11,7 @@ Marlex — десктоп-приложение (Electron) и web/PWA-прило�
 - `api/index.ts` — единственная развёрнутая HTTP-точка входа (Vercel): auth (better-auth) и, после [[decisions#ADR-002]], `/api/projects`. Источник схемы и auth-конфига — `server/src/db/schema.ts`/`server/src/auth.ts`, не собственная копия.
 - `server/src/` — общий Drizzle-слой (`db/schema.ts`, `db/index.ts`) и общий auth-конфиг (`auth.ts`), импортируемые `api/index.ts`; `server/src/index.ts` — только локальный dev-сервер поверх того же кода.
 - `scripts/` — сборочные утилиты (иконки, подготовка `dist`), не часть рантайма приложения.
+- `supabase/functions/` — генератор постов (`posts-api`, `posts-bot`, общая логика в `_shared/posts/`), не Vercel, см. [[decisions#ADR-011]].
 
 ## Карта структуры
 См. evidence-backed [[project_map]] — ключевые узлы: renderer (`src/`), electron-shell (`electron/`), backend-entry (`api/index.ts`), backend-dev (`server/src/index.ts`, помечен legacy per [[decisions#ADR-002]]), data-layer (`server/src/db/`), auth (`server/src/auth.ts`).

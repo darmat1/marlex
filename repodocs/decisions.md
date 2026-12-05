@@ -114,3 +114,14 @@
 - Decision: (A) для среднего/высокого — ошибки и хранение ключей чинятся; (B) для низкого — пиннинг Actions переносится в migration-backlog с низким приоритетом, не блокирует релиз.
 - Governs: [[security]], [[security]]
 - Consequences: Обработчик ошибок в `api/index.ts` возвращает нейтральное сообщение, детали — только в серверный лог. BYOK-ключи в сторе используют `partialize`, чтобы не персистить их в открытом виде (либо переносятся в Electron `safeStorage`, когда доступно). `webSecurity: false` убирается, если не найдётся задокументированной причины (сейчас её нет). — [[migration_backlog#MB-011]], [[migration_backlog#MB-012]]
+
+<a id="ADR-011"></a>
+## ADR-011: Генератор постов на Supabase Edge Functions: OpenRouter и Telegram-бот
+- Date: 2026-12-05 · Status: accepted · Level: specialist · Accepted by: user
+- Supersedes: none (уточняет ADR-002: новый серверный код не идёт в Vercel)
+- Sources: docs/superpowers/specs/2026-12-05-post-generator-design.md
+- Context: нужен генератор постов с обложкой, доступный с сайта и из Telegram (текст и голос), с публикацией в канал; доступ выдаёт суперадмин. Пользователь хочет по максимуму уйти с серверной части Vercel. Образец интеграции OpenRouter и бота: Ink CRM3.0 (Supabase Edge Functions).
+- Options: (A) модуль в Hono-бэкенде на Vercel; (B) Supabase Edge Functions проекта Marlex; (C) отдельный сервис.
+- Decision: (B). Функции `posts-api` (сайт, админка) и `posts-bot` (вебхук, задачи), общая логика в `supabase/functions/_shared/posts/`. Тариф Free: 150 с на запуск, поэтому каждый долгий шаг бота идёт отдельным самовызовом, вызов модели с поиском ограничен 125 с. Вход с сайта: токен сессии better-auth в `Authorization`, проверка по таблице `session`. Данные через supabase-js с сервисным ключом, новые таблицы с RLS без политик; схема остаётся в Drizzle. OpenRouter (Responses API с `openrouter:web_search`/`openrouter:web_fetch`, `/images`, `/audio/transcriptions`) через один помощник на `fetch`: `openai` SDK эти эндпоинты не описывает, осознанное исключение из ADR-009. Суперадмин: `SUPERADMIN_EMAILS`. Свои ключи участников зашифрованы (AES-GCM, `MEMBER_KEYS_SECRET`). Промпты в коде на английском, примеры на русском.
+- Governs: [[architecture]], [[security]], [[data_model]], [[testing]]
+- Consequences: новый рантайм Deno в репозитории (`supabase/functions/`, `deno check`), новые таблицы `post_members`, `post_cover_refs`, `posts`, `ai_usage` и бакеты `post-covers` (публичный), `post-cover-refs`; функции выкладываются вручную `supabase functions deploy`; публикация в канал только после подтверждения человеком; при переходе на платный тариф сайту понадобится фоновая генерация.

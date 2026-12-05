@@ -23,6 +23,8 @@
 | Состояние клиента | zustand (+ `persist` в localStorage) |
 | Иконки | `lucide-react` |
 | Шрифты | Google Fonts: Inter (UI), Source Sans 3 (карусели), Playfair Display (акцентные заголовки лендинга), Montserrat/Roboto (доступны, не везде задействованы) |
+| Edge Functions (генератор постов) | Supabase Edge Functions (Deno) + `supabase-js` |
+| Генерация постов / Telegram | OpenRouter (HTTP, исключение из [[decisions#ADR-009]] — см. [[decisions#ADR-011]]), Telegram Bot API |
 
 Версии — в `package.json`/`package-lock.json`; не копировать их сюда.
 

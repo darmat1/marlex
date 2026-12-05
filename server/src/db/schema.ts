@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, bigint, integer, serial, uuid, doublePrecision, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 // 1. Better Auth Tables for PostgreSQL
 export const user = pgTable('user', {
@@ -81,3 +81,67 @@ export const projects = pgTable('projects', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
+
+// 3. Post generator (supabase/functions/_shared/posts). RLS on, no policies: only Edge Functions with the
+// service-role key reach these tables. See docs/superpowers/specs/2026-12-05-post-generator-design.md
+const tstz = (name: string) => timestamp(name, { withTimezone: true });
+
+export const postMembers = pgTable('post_members', {
+  userId: text('user_id').primaryKey().references(() => user.id, { onDelete: 'cascade' }),
+  telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique(),
+  linkCode: text('link_code').unique(),
+  linkCodeExpires: tstz('link_code_expires'),
+  channel: text('channel'),
+  promptEditor: text('prompt_editor'),
+  promptFactcheck: text('prompt_factcheck'),
+  promptCover: text('prompt_cover'),
+  openrouterKeyEnc: text('openrouter_key_enc'),
+  textModels: text('text_models'),
+  imageModels: text('image_models'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+}).enableRLS();
+
+export const postCoverRefs = pgTable('post_cover_refs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => postMembers.userId, { onDelete: 'cascade' }),
+  path: text('path').notNull(), // storage bucket post-cover-refs
+  createdAt: tstz('created_at').notNull().defaultNow(),
+}).enableRLS();
+
+export const posts = pgTable('posts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  parentId: uuid('parent_id').references((): AnyPgColumn => posts.id, { onDelete: 'set null' }),
+  source: text('source').notNull(), // 'web' | 'telegram'
+  request: text('request').notNull(),
+  text: text('text').notNull(),
+  checkText: text('check_text'),
+  factcheck: text('factcheck'),
+  coverPrompt: text('cover_prompt'),
+  coverPath: text('cover_path'), // storage bucket post-covers
+  tgChatId: bigint('tg_chat_id', { mode: 'number' }),
+  tgPostMessageId: integer('tg_post_message_id'),
+  tgCoverMessageId: integer('tg_cover_message_id'),
+  channelMessageId: integer('channel_message_id'),
+  publishedAt: tstz('published_at'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+}).enableRLS();
+
+export const aiUsage = pgTable('ai_usage', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  postId: uuid('post_id'), // no FK: usage is written before the post row exists
+  kind: text('kind').notNull(),
+  model: text('model'),
+  costUsd: doublePrecision('cost_usd'),
+  durationMs: integer('duration_ms'),
+  error: text('error'),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+}).enableRLS();

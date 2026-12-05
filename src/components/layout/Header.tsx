@@ -12,7 +12,9 @@ import {
   Users,
   Check,
   User as UserIcon,
-  Sparkles
+  Sparkles,
+  Newspaper,
+  ShieldCheck
 } from 'lucide-react';
 import { useMarlexStore } from '../../lib/store/useMarlexStore';
 import { exportSlidesToZip, exportSlidesToPdf } from '../../lib/canvas/export-utils';
@@ -20,6 +22,8 @@ import { signOut } from '../../lib/auth-client';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ProjectSettingsModal } from '../projects/ProjectSettingsModal';
 import { DEFAULT_BG_COLOR } from '../../lib/constants';
+
+export type AppTab = 'studio' | 'channels' | 'history' | 'posts' | 'admin';
 
 interface HeaderProps {
   user: {
@@ -29,15 +33,19 @@ interface HeaderProps {
     image?: string | null;
   } | null;
   onOpenSettings: () => void;
-  activeTab: 'studio' | 'channels' | 'history';
-  setActiveTab: (tab: 'studio' | 'channels' | 'history') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
+  showPosts?: boolean;
+  showAdmin?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({ 
   user,
   onOpenSettings, 
   activeTab, 
-  setActiveTab 
+  setActiveTab,
+  showPosts,
+  showAdmin
 }) => {
   const { 
     activeProject, 
@@ -169,6 +177,36 @@ export const Header: React.FC<HeaderProps> = ({
             <FileText className="w-3.5 h-3.5 text-blue-400" />
             Тексты
           </button>
+          {showPosts && (
+            <button
+              role="tab"
+              aria-selected={activeTab === 'posts'}
+              onClick={() => setActiveTab('posts')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === 'posts'
+                  ? 'bg-zinc-800 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Newspaper className="w-3.5 h-3.5 text-emerald-400" />
+              Посты
+            </button>
+          )}
+          {showAdmin && (
+            <button
+              role="tab"
+              aria-selected={activeTab === 'admin'}
+              onClick={() => setActiveTab('admin')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-zinc-800 text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-rose-400" />
+              Админ
+            </button>
+          )}
         </div>
 
         {/* 3. RIGHT ZONE: Model, Export & User */}

@@ -17,6 +17,7 @@
 | `renderSlideToCanvas` / `exportSlidesToZip` / `exportSlidesToPdf` (`src/lib/canvas/export-utils.ts`) | unit на граничные случаи (пустой фон, 0 слайдов, длинный текст) | ядро продукта — генерация самой карусели |
 | HTTP-мост `api/index.ts` (`readBody`/`setCors`/`toWebRequest`/`writeWebResponse`/`handler`) | контрактный тест запрос→ответ | единственная продовая точка входа |
 | Обнаружение/запуск CLI-агентов (`electron/main.ts`) | unit с мокнутым `child_process` | межплатформенная логика, тихий сбой не будет замечен без теста |
+| Генератор постов (`supabase/functions/`): `_shared/posts/format.ts`, секрет вебхука и задачи в `bot.ts`, доступ в `posts-api/app.ts` | Vitest (`supabase/**/*.test.ts`), типы — `deno check`, живой прогон на тестовом канале перед включением для людей | Edge Functions с внешним вебхуком, авторизацией по токену и публикацией в канал ([[decisions#ADR-011]]) |
 
 Не изобретать формальный coverage-процент или пирамиду — приоритет только для перечисленных путей, остальное добавляется по мере изменений.
 
