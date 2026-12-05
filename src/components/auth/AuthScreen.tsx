@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, Mail, User, Sparkles, ArrowRight, ShieldCheck, AlertCircle } from 'lucide-react';
 import { signIn, signUp } from '../../lib/auth-client';
+import { TelegramLogin } from './TelegramLogin';
 
 interface AuthScreenProps {
   onSuccess: () => void;
@@ -173,6 +174,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onOfflineCont
             )}
           </button>
         </form>
+
+        {isLogin && (
+          <>
+            <div className="my-4 flex items-center gap-3 text-[11px] text-zinc-500">
+              <div className="h-px flex-1 bg-zinc-800" />
+              <span>или</span>
+              <div className="h-px flex-1 bg-zinc-800" />
+            </div>
+            <TelegramLogin />
+          </>
+        )}
 
         {/* Offline / Local mode continue */}
         {onOfflineContinue && (

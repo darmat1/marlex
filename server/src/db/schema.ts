@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, bigint, integer, serial, uuid, doublePrecision, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, bigint, integer, serial, uuid, doublePrecision, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 // 1. Better Auth Tables for PostgreSQL
 export const user = pgTable('user', {
@@ -7,6 +7,8 @@ export const user = pgTable('user', {
   email: text('email').notNull().unique(),
   emailVerified: boolean('emailVerified').notNull().default(false),
   image: text('image'),
+  // Not a better-auth field: the posts bot and Telegram sign-in find people by it. better-auth leaves it alone.
+  telegramId: bigint('telegram_id', { mode: 'number' }).unique(),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
   updatedAt: timestamp('updatedAt').notNull().defaultNow(),
 });
@@ -88,7 +90,6 @@ const tstz = (name: string) => timestamp(name, { withTimezone: true });
 
 export const postMembers = pgTable('post_members', {
   userId: text('user_id').primaryKey().references(() => user.id, { onDelete: 'cascade' }),
-  telegramUserId: bigint('telegram_user_id', { mode: 'number' }).unique(),
   linkCode: text('link_code').unique(),
   linkCodeExpires: tstz('link_code_expires'),
   channel: text('channel'),
@@ -145,3 +146,28 @@ export const aiUsage = pgTable('ai_usage', {
   error: text('error'),
   createdAt: tstz('created_at').notNull().defaultNow(),
 }).enableRLS();
+
+/** Sign-in through the bot: the site holds the secret, the bot approves the code (see server/src/telegram-login.ts). */
+export const telegramLoginRequests = pgTable('telegram_login_requests', {
+  code: text('code').primaryKey(),
+  secretHash: text('secret_hash').notNull(),
+  status: text('status').notNull().default('pending'), // pending | approved | denied | used
+  userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+  expiresAt: tstz('expires_at').notNull(),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+}).enableRLS();
+
+/** Bot messages in a group that people answer with name and email to get an account. */
+export const telegramInvites = pgTable(
+  'telegram_invites',
+  {
+    chatId: bigint('chat_id', { mode: 'number' }).notNull(),
+    messageId: integer('message_id').notNull(),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    expiresAt: tstz('expires_at').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.chatId, t.messageId] })],
+).enableRLS();

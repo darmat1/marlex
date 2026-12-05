@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { db } from './db/index.js';
 import * as schema from './db/schema.js';
+import { telegramLogin } from './telegram-login.js';
 
 const getBaseUrl = () => {
   if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
@@ -43,6 +44,7 @@ export const auth = betterAuth({
     enabled: true,
     autoSignIn: true,
   },
+  plugins: [telegramLogin()],
   trustedOrigins,
   // Cross-origin cookies (Electron app:// / Vercel-hosted PWA) need SameSite=None,
   // which requires Secure — only safe over the HTTPS production deployment, not local http dev.

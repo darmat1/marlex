@@ -1,6 +1,7 @@
 import * as access from './access.ts';
 import { background, env, requireEnv } from './env.ts';
 import { chunks, toTelegramHtml } from './format.ts';
+import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply } from './group.ts';
 import { NoCreditsError } from './openrouter.ts';
 import { sameSecret } from './secrets.ts';
 import * as service from './service.ts';
@@ -17,6 +18,8 @@ import {
 interface TgUser {
   id: number;
   is_bot?: boolean;
+  first_name?: string;
+  last_name?: string;
 }
 interface TgAudio {
   file_id: string;
@@ -32,7 +35,7 @@ interface TgMessage {
   caption?: string;
   voice?: TgAudio;
   audio?: TgAudio;
-  reply_to_message?: { message_id: number };
+  reply_to_message?: { message_id: number; from?: TgUser };
 }
 interface TgCallback {
   id: string;
@@ -65,6 +68,11 @@ const AUDIO_FORMATS: Record<string, string> = {
 };
 const MAX_VOICE_SECONDS = 600;
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // Bot API download limit
+const botName = () => requireEnv('TELEGRAM_BOT_USERNAME');
+const botId = () => botIdFromToken(requireEnv('TELEGRAM_BOT_TOKEN'));
+const siteUrl = () => env('SITE_URL') || 'https://marlex.vercel.app';
+const GROUP_TYPES = new Set(['group', 'supergroup']);
+const LOGIN_CODE = /^[0-9a-f]{20}$/;
 
 export function userMessage(err: unknown): string {
   if (err instanceof service.UserError) return err.message;
@@ -170,32 +178,142 @@ export async function runJob(job: Job): Promise<void> {
   }
 }
 
+async function handleAccessCommand(msg: TgMessage) {
+  const chatId = msg.chat.id;
+  const u = await access.userByTelegram(msg.from!.id);
+  if (!u || !access.isSuperadmin(u.email)) {
+    await sendMessage(chatId, 'Выдавать доступ может только админ.');
+    return;
+  }
+  const sent = await sendMessage(
+    chatId,
+    'Чтобы получить доступ к Marlex, ответьте на это сообщение: имя и email. Например: Мария Ши, maria@example.com',
+  );
+  await access.createInvite(chatId, sent.message_id, u.id);
+}
+
+async function handleAccessReply(msg: TgMessage, text: string, status: 'active' | 'expired') {
+  const chatId = msg.chat.id;
+  const reply = (t: string) => sendMessage(chatId, t, { reply_parameters: { message_id: msg.message_id } });
+  if (status === 'expired') return void (await reply('Приглашение устарело, попроси админа новое.'));
+  const parsed = parseAccessReply(text, displayName(msg.from!));
+  if (!parsed) return void (await reply('Не вижу email. Ответь на сообщение так: Имя, email'));
+  const r = await access.grantFromTelegram(msg.from!.id, parsed.name, parsed.email);
+  if (r.kind === 'email_forbidden') return void (await reply('Этот email нельзя использовать.'));
+  if (r.kind === 'email_taken') {
+    return void (await reply(
+      'Этот email уже зарегистрирован. Войди на сайте и в разделе «Посты» нажми «Подключить Telegram». Нет раздела «Посты» — попроси админа.',
+    ));
+  }
+  const bot = botName();
+  await reply(
+    `Готово, ${r.name}, доступ открыт.\n` +
+      `1. Включи бота в личке: https://t.me/${bot}?start=hi и нажми «Запустить».\n` +
+      `2. Сайт: ${siteUrl()}, кнопка «Войти через Telegram».\n` +
+      `В группе пиши мне так: @${bot} тема поста.`,
+  );
+}
+
+async function startLogin(chatId: number, telegramId: number, code: string) {
+  const req = await access.loginRequest(code);
+  if (!req || req.status !== 'pending' || new Date(req.expires_at) < new Date()) {
+    await sendMessage(chatId, 'Ссылка для входа устарела, начни вход на сайте заново.');
+    return;
+  }
+  const u = await access.userByTelegram(telegramId);
+  if (!u) {
+    await sendMessage(chatId, 'Этот Telegram не привязан к учётной записи Marlex.');
+    return;
+  }
+  // Someone can start a sign-in and send the link to a victim; the warning makes that phishing harder.
+  await sendMessage(chatId, `Войти на сайт Marlex как ${u.name}?\nНажми «Войти», только если ты сам сейчас начал вход на сайте.`, {
+    reply_markup: { inline_keyboard: [[{ text: '✅ Войти', callback_data: `lok:${code}` }, { text: '🚫 Это не я', callback_data: `lno:${code}` }]] },
+  });
+}
+
+async function handleLoginDecision(q: TgCallback, approve: boolean, code: string) {
+  const chatId = q.message?.chat.id;
+  if (!chatId || q.message?.chat.type !== 'private' || !LOGIN_CODE.test(code)) return void (await answerCallbackQuery(q.id));
+  // Re-check who pressed the button now, not who opened the link.
+  const u = await access.userByTelegram(q.from.id);
+  if (!u) return void (await answerCallbackQuery(q.id, 'Нет доступа'));
+  const ok = await access.decideLogin(code, u.id, approve);
+  await answerCallbackQuery(q.id);
+  await editMessageText(
+    chatId,
+    q.message!.message_id,
+    !ok ? 'Ссылка для входа устарела, начни вход на сайте заново.' : approve ? 'Вход подтверждён, вернись на сайт.' : 'Вход отклонён.',
+  );
+}
+
+async function handlePrivateStart(msg: TgMessage, payload?: string) {
+  const chatId = msg.chat.id;
+  const login = payload?.match(/^login_([0-9a-f]{20})$/);
+  if (login) return await startLogin(chatId, msg.from!.id, login[1]);
+  if (!payload || payload === 'hi') {
+    const m = await access.memberByTelegram(msg.from!.id);
+    if (!m) {
+      await sendMessage(chatId, 'Привет! Доступ выдаёт администратор.');
+      return;
+    }
+    const u = await access.userByTelegram(msg.from!.id);
+    const name = u?.name || displayName(msg.from!);
+    const hello = name ? `Привет, ${name}!` : 'Привет!';
+    await sendMessage(chatId, `${hello} Пришли тему текстом или голосом. темы — подборка свежих новостей.`);
+    return;
+  }
+  const result = await access.consumeLinkCode(payload, msg.from!.id);
+  await sendMessage(
+    chatId,
+    result === 'ok'
+      ? 'Готово, Telegram подключён. Пришли тему текстом или голосом. /темы — подборка свежих новостей.'
+      : 'Ссылка устарела или неверная, возьми новую на сайте.',
+  );
+}
+
 export async function handleUpdate(update: TgUpdate): Promise<void> {
   if (update.callback_query) return handleCallback(update.callback_query);
   const msg = update.message;
-  if (!msg?.from || msg.from.is_bot || msg.chat.type !== 'private') return;
+  if (!msg?.from || msg.from.is_bot) return;
+  const isGroup = GROUP_TYPES.has(msg.chat.type);
+  if (!isGroup && msg.chat.type !== 'private') return;
   const chatId = msg.chat.id;
-  const text = (msg.text ?? msg.caption ?? '').trim();
 
-  const start = text.match(/^\/start(?:\s+(\S+))?/);
-  if (start) {
-    if (!start[1]) {
-      await sendMessage(chatId, 'Привет! Чтобы подключиться, открой ссылку из раздела «Посты» на сайте Marlex.');
+  let text: string;
+  if (isGroup) {
+    const addressed = addressedText(msg, botName(), botId());
+    if (addressed === null) return;
+    text = addressed;
+    if (/^\/start\b/.test(text)) return; // /start@bot in a group is not a topic
+    try {
+      const replyTo = msg.reply_to_message?.message_id;
+      const invite = replyTo ? await access.inviteStatus(chatId, replyTo) : null;
+      if (invite) return await handleAccessReply(msg, text, invite);
+      if (isAccessCommand(text)) return await handleAccessCommand(msg);
+    } catch (err) {
+      await sendMessage(chatId, userMessage(err));
       return;
     }
-    const result = await access.consumeLinkCode(start[1], msg.from.id);
-    await sendMessage(
-      chatId,
-      result === 'ok'
-        ? 'Готово, Telegram подключён. Пришли тему текстом или голосом. /темы — подборка свежих новостей.'
-        : 'Ссылка устарела или неверная, возьми новую на сайте.',
-    );
-    return;
+  } else {
+    text = (msg.text ?? msg.caption ?? '').trim();
+    const start = text.match(/^\/start(?:\s+(\S+))?/);
+    if (start) {
+      try {
+        await handlePrivateStart(msg, start[1]);
+      } catch (err) {
+        await sendMessage(chatId, userMessage(err));
+      }
+      return;
+    }
+    if (isAccessCommand(text)) {
+      await sendMessage(chatId, 'Это делается в группе: отметь меня там.');
+      return;
+    }
   }
 
   const m = await access.memberByTelegram(msg.from.id);
   if (!m) {
-    await sendMessage(chatId, 'Нет доступа.');
+    await sendMessage(chatId, 'Нет доступа. Попроси админа выдать доступ.');
     return;
   }
   const base = { userId: m.user_id, chatId };
@@ -214,7 +332,7 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
     }
     if (!input) return;
 
-    if (/^\/(темы|topics)(@\w+)?$/i.test(input)) {
+    if (isTopicsCommand(input)) {
       await sendMessage(chatId, 'Ищу темы, это до 2 минут…');
       await queueJob({ ...base, kind: 'topics' });
       return;
@@ -222,14 +340,18 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
 
     const replyTo = msg.reply_to_message?.message_id;
     const target = replyTo ? await service.postByTelegramMessage(chatId, replyTo) : null;
+    // Edits run on the author's settings and key; without this the job would stop silently in runJob.
+    if (target && target.post.user_id !== m.user_id && !(await access.getMember(target.post.user_id))) {
+      throw new service.UserError('Автор поста больше не участник.');
+    }
     if (target?.kind === 'cover') {
       await sendMessage(chatId, 'Перерисовываю обложку…');
-      await queueJob({ ...base, kind: 'cover', postId: target.post.id, instruction: input });
+      await queueJob({ userId: target.post.user_id, chatId, kind: 'cover', postId: target.post.id, instruction: input });
       return;
     }
     if (target?.kind === 'post') {
       await sendMessage(chatId, 'Вношу правку…');
-      await queueJob({ ...base, kind: 'edit', postId: target.post.id, instruction: input });
+      await queueJob({ userId: target.post.user_id, chatId, kind: 'edit', postId: target.post.id, instruction: input });
       return;
     }
     await sendMessage(chatId, 'Пишу пост, это до 2 минут…');
@@ -240,19 +362,29 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
 }
 
 async function handleCallback(q: TgCallback): Promise<void> {
+  const [action, arg = ''] = (q.data ?? '').split(':');
   const chatId = q.message?.chat.id;
+  const chatType = q.message?.chat.type;
+  if (action === 'lok' || action === 'lno') {
+    try {
+      await handleLoginDecision(q, action === 'lok', arg);
+    } catch (err) {
+      if (chatId) await sendMessage(chatId, userMessage(err));
+    }
+    return;
+  }
+
   const m = await access.memberByTelegram(q.from.id);
-  if (!m || !chatId || q.message?.chat.type !== 'private') {
+  if (!m || !chatId || (chatType !== 'private' && !GROUP_TYPES.has(chatType ?? ''))) {
     await answerCallbackQuery(q.id, 'Нет доступа');
     return;
   }
-  const base = { userId: m.user_id, chatId };
-  const [action, arg = ''] = (q.data ?? '').split(':');
+  const requesterBase = { userId: m.user_id, chatId };
   try {
     if (action === 't') {
       await answerCallbackQuery(q.id);
       await sendMessage(chatId, 'Пишу пост, это до 2 минут…');
-      await queueJob({ ...base, kind: 'topic_post', topicsText: q.message?.text ?? '', n: Number(arg) });
+      await queueJob({ ...requesterBase, kind: 'topic_post', topicsText: q.message?.text ?? '', n: Number(arg) });
       return;
     }
     if (action === 'no') {
@@ -260,11 +392,17 @@ async function handleCallback(q: TgCallback): Promise<void> {
       await editMessageText(chatId, q.message!.message_id, 'Публикация отменена.');
       return;
     }
-    const post = await service.getOwnedPost(m.user_id, arg);
+    const post = await service.postForChat(m.user_id, arg, chatId);
     if (!post) {
       await answerCallbackQuery(q.id, 'Пост не найден');
       return;
     }
+    const author = post.user_id === m.user_id ? m : await access.getMember(post.user_id);
+    if (!author) {
+      await answerCallbackQuery(q.id);
+      throw new service.UserError('Автор поста больше не участник.');
+    }
+    const base = { userId: author.user_id, chatId };
     if (action === 'fc') {
       await answerCallbackQuery(q.id, 'Проверяю, это до 2 минут');
       await queueJob({ ...base, kind: 'factcheck', postId: post.id });
@@ -277,15 +415,15 @@ async function handleCallback(q: TgCallback): Promise<void> {
     }
     if (action === 'pub') {
       await answerCallbackQuery(q.id);
-      if (!m.channel) throw new service.UserError('Канал не задан, обратись к администратору.');
-      await sendMessage(chatId, `Опубликовать в ${m.channel}?`, {
+      if (!author.channel) throw new service.UserError('Канал не задан, обратись к администратору.');
+      await sendMessage(chatId, `Опубликовать в ${author.channel}?`, {
         reply_markup: { inline_keyboard: [[{ text: 'Да', callback_data: `ok:${post.id}` }, { text: 'Отмена', callback_data: 'no:' }]] },
       });
       return;
     }
     if (action === 'ok') {
       await answerCallbackQuery(q.id, 'Публикую');
-      const res = await service.publish(m, post);
+      const res = await service.publish(author, post);
       await editMessageText(chatId, q.message!.message_id, res.url ? `Опубликовано: ${res.url}` : 'Опубликовано.');
       return;
     }

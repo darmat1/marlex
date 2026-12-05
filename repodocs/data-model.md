@@ -8,7 +8,7 @@
 - Клиентская модель (`MarlexProject`) и серверная модель (`projects`) сегодня не пересекаются ни одним доменным полем — общие есть только служебные `id`/`createdAt`/`updatedAt`, ни одно смысловое поле (контент, статус, привязки) не совпадает — целевое состояние требует явного решения, синхронизировать их или сознательно оставить раздельными (см. [[legacy_warning]]).
 
 ## Модель и контракты
-- `user` / `session` / `account` / `verification` — стандартные таблицы better-auth.
+- `user` / `session` / `account` / `verification` — стандартные таблицы better-auth; у `user` есть `telegram_id bigint unique` (единый источник привязки Telegram; прежняя колонка `post_members.telegram_user_id` удалена, см. [[decisions#ADR-012]]).
 - `client_profiles` — профили клиентов эксперта/фаундера (владелец функциональности студии).
 - `projects` — карусели/проекты; `userId` — nullable FK на `user.id` (`onDelete: 'cascade'` в актуальной схеме), предназначен для ownership-scoping, но не используется маршрутами сегодня (см. [[decisions#ADR-003]]).
 - `MarlexProject` (клиент, `src/types/index.ts:28`) — метаданные проекта (id/название/бренд-хендл/цвета/шрифт/участники/таймстемпы). Сырые слайды, промпты и экспортированные тексты для Telegram/LinkedIn/Threads живут отдельно, в поле стора `currentResult: GenerationResult` (`src/types/index.ts:124`) — весь стор персистится целиком в localStorage без `partialize`.
@@ -16,6 +16,8 @@
 - `post_cover_refs` — до 4 примеров обложек участника для стиля (пишет `posts-api`, читает `service.ts`, RLS без политик).
 - `posts` — версии сгенерированных постов (`parent_id`, текст, блок проверки, фактчек, публикация; пишут `posts-api`/`posts-bot`, RLS без политик).
 - `ai_usage` — журнал вызовов моделей генератора: модель, стоимость, длительность, ошибка (пишут `posts-api`/`posts-bot`, RLS без политик).
+- `telegram_login_requests` — одноразовые запросы входа на сайт через бота (`code`, `secret_hash`, `status`: `pending|approved|denied|used`, `user_id`, `expires_at`; RLS без политик, пишут сервер Vercel и `posts-bot`, см. [[decisions#ADR-012]]).
+- `telegram_invites` — приглашения в группе для выдачи доступа (`chat_id`, `message_id`, `created_by`, `expires_at`; RLS без политик, пишет и читает `posts-bot`, см. [[decisions#ADR-012]]).
 - Бакеты Storage: `post-covers` (публичный — обложки постов, пишет `service.ts`) и `post-cover-refs` (приватный — примеры обложек участников, пишет `posts-api`).
 
 ## Инварианты и семантика хранения
