@@ -70,7 +70,7 @@ const MAX_VOICE_SECONDS = 600;
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // Bot API download limit
 const botName = () => requireEnv('TELEGRAM_BOT_USERNAME');
 const botId = () => botIdFromToken(requireEnv('TELEGRAM_BOT_TOKEN'));
-const siteUrl = () => env('SITE_URL') || 'https://marlex.vercel.app';
+const siteUrl = () => env('SITE_URL') || 'https://marlex.vercel.app/app';
 const GROUP_TYPES = new Set(['group', 'supergroup']);
 const LOGIN_CODE = /^[0-9a-f]{20}$/;
 
