@@ -1,0 +1,8 @@
+# Only what `supabase functions deploy` needs for the post generator (ADR-011).
+project_id = "marlex"
+
+[functions.posts-api]
+verify_jwt = false
+
+[functions.posts-bot]
+verify_jwt = false
