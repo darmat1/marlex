@@ -1322,10 +1322,14 @@ export const db = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_
 export const COVERS = 'post-covers'; // public: Telegram needs the URL for the large preview
 export const REFS = 'post-cover-refs'; // private: the site gets signed URLs
 
-/** Unwraps a supabase-js result or throws its error. */
-export function must<T>(result: { data: T; error: null } | { data: unknown; error: { message: string } }): T {
+/**
+ * Unwraps a supabase-js result or throws its error. The client has no generated Database types,
+ * so rows come back untyped and callers annotate them (`const rows: Post[] = must(...)`).
+ */
+// deno-lint-ignore no-explicit-any
+export function must(result: { data: unknown; error: { message: string } | null }): any {
   if (result.error) throw new Error(result.error.message);
-  return result.data as T;
+  return result.data;
 }
 ```
 
@@ -1796,7 +1800,7 @@ export async function postByTelegramMessage(chatId: number, messageId: number): 
 
 ### Task 9: `bot.ts` и функция `posts-bot`
 
-**Files:** Create `supabase/functions/_shared/posts/bot.ts`, `bot.test.ts`, `supabase/functions/posts-bot/index.ts`
+**Files:** Create `supabase/functions/_shared/posts/bot.ts`, `bot.test.ts`, `supabase/functions/posts-bot/index.ts`, `supabase/functions/posts-bot/deno.json`
 
 - [ ] **Step 1: Тест**
 
@@ -2261,7 +2265,7 @@ async function handleCallback(q: TgCallback): Promise<void> {
 }
 ```
 
-- [ ] **Step 4: `supabase/functions/posts-bot/index.ts`**
+- [ ] **Step 4: `supabase/functions/posts-bot/index.ts`** и рядом `deno.json` с содержимым `{}` (без него `deno check` ищет npm-пакеты в `node_modules` корня)
 
 ```ts
 // Telegram bot of the post generator. Deployed with verify_jwt = false: access is checked by the webhook secret.
@@ -2620,7 +2624,7 @@ Deno.serve(app.fetch);
 
 - [ ] **Step 6:** Run `npx vitest run supabase/functions/posts-api/app.test.ts` → Expected: PASS. Run `npm test` → Expected: всё PASS.
 
-- [ ] **Step 7: Типы (через `runner`)** — Run из `supabase/functions`: `deno check posts-bot/index.ts` и `deno check --config posts-api/deno.json posts-api/index.ts` → Expected: без ошибок. Ошибки типов в `_shared` исправить в том модуле, где они найдены.
+- [ ] **Step 7: Типы (через `runner`)** — Run из `supabase/functions`: `deno check --config posts-bot/deno.json posts-bot/index.ts` и `deno check --config posts-api/deno.json posts-api/index.ts` → Expected: без ошибок. Ошибки типов в `_shared` исправить в том модуле, где они найдены.
 
 - [ ] **Step 8: Commit** — `git add supabase/functions/posts-api && git commit -m "feat(posts): posts-api function for the site and admin"`
 
@@ -2633,6 +2637,7 @@ Deno.serve(app.fetch);
 - [ ] **Step 1: `src/lib/posts-api.ts`**
 
 ```ts
+/// <reference types="vite/client" />
 // Client of the posts-api Supabase Edge Function (ADR-011). Auth: the better-auth session token as a Bearer token.
 const BASE = ((import.meta.env.VITE_POSTS_API_URL as string | undefined) ?? '').replace(/\/+$/, '');
 let sessionToken: string | null = null;
