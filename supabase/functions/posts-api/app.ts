@@ -100,6 +100,7 @@ admin.use('*', async (c, next) => {
   await next();
 });
 admin.get('/members', async (c) => c.json(await access.listMembers()));
+admin.get('/users', async (c) => c.json(await access.listCandidates()));
 admin.get('/defaults', (c) => c.json(DEFAULT_PROMPTS));
 admin.post('/members', async (c) => {
   const { email } = await c.req.json<{ email?: string }>();

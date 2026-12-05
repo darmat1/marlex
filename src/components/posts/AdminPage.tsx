@@ -22,10 +22,14 @@ async function shrink(file: File): Promise<string> {
 export const AdminPage: React.FC = () => {
   const [members, setMembers] = useState<MemberSummary[]>([]);
   const [defaults, setDefaults] = useState<DefaultPrompts | null>(null);
+  const [users, setUsers] = useState<{ id: string; email: string; name: string }[]>([]);
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const load = () => api<MemberSummary[]>('/admin/members').then(setMembers).catch((e) => setError(errorText(e)));
+  const load = () => {
+    api<MemberSummary[]>('/admin/members').then(setMembers).catch((e) => setError(errorText(e)));
+    api<typeof users>('/admin/users').then(setUsers).catch((e) => setError(errorText(e)));
+  };
   useEffect(() => {
     load();
     api<DefaultPrompts>('/admin/defaults').then(setDefaults).catch(() => undefined);
@@ -47,10 +51,17 @@ export const AdminPage: React.FC = () => {
       <div className="mx-auto max-w-5xl space-y-4 p-6">
         <section className={box}>
           <label htmlFor="member-email" className="mb-2 block text-xs font-semibold text-zinc-400">
-            Дать доступ к генератору (email зарегистрированного пользователя)
+            Дать доступ к генератору
           </label>
           <div className="flex gap-2">
-            <input id="member-email" className={field} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />
+            <select id="member-email" className={field} value={email} onChange={(e) => setEmail(e.target.value)} disabled={!users.length}>
+              <option value="">{users.length ? 'Выбери пользователя' : 'Все зарегистрированные уже добавлены'}</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.email}>
+                  {u.name ? `${u.name} · ${u.email}` : u.email}
+                </option>
+              ))}
+            </select>
             <button className={primary} disabled={!email.trim()} onClick={add}>
               Добавить
             </button>

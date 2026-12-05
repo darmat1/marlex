@@ -132,6 +132,15 @@ export async function listMembers(): Promise<MemberSummary[]> {
   });
 }
 
+/** Registered users who are not members yet, for the admin picker. */
+// ponytail: loads every user; fine for a handful, add search/pagination if the site grows.
+export async function listCandidates(): Promise<{ id: string; email: string; name: string }[]> {
+  const members: { user_id: string }[] = must(await db.from('post_members').select('user_id'));
+  const taken = new Set(members.map((m) => m.user_id));
+  const users: { id: string; email: string; name: string }[] = must(await db.from('user').select('id, email, name').order('createdAt'));
+  return users.filter((u) => !taken.has(u.id));
+}
+
 export async function addMemberByEmail(email: string): Promise<'added' | 'exists' | 'no_user'> {
   // better-auth stores emails lower-cased; an exact match avoids ilike wildcards (_ is common in emails).
   const u = must(await db.from('user').select('id').eq('email', email.trim().toLowerCase()).maybeSingle());
