@@ -193,6 +193,42 @@ describe('handleUpdate', () => {
     expect(telegram.sendMessage).toHaveBeenCalledWith(-100, 'Автор поста больше не участник.');
   });
 
+  it('uses a quoted message in a group as material for a new post', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    const quote = { message_id: 7, from: { id: 42 }, text: 'Стартап X привлёк $5 млн' };
+    await handleUpdate(groupMsg({ text: '@marlextest_bot акцент на цифрах', reply_to_message: quote }) as any);
+    expect(queued()[0].job).toEqual({
+      kind: 'post',
+      userId: 'u1',
+      chatId: -100,
+      request: 'Material from the chat (a quoted message):\n"""\nСтартап X привлёк $5 млн\n"""\n\nTask: акцент на цифрах',
+    });
+  });
+
+  it('writes from the quote alone when the bot is only mentioned', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    const quote = { message_id: 7, from: { id: 5 }, caption: 'https://techcrunch.com/x' };
+    await handleUpdate(groupMsg({ text: '@marlextest_bot', reply_to_message: quote }) as any);
+    expect(queued()[0].job.request).toContain('https://techcrunch.com/x');
+    expect(queued()[0].job.request).toContain('Task: Write a post based on this material.');
+  });
+
+  it('uses a quoted message in a private chat too', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    await handleUpdate(message({ text: 'коротко', reply_to_message: { message_id: 3, from: { id: 42 }, text: 'новость' } }) as any);
+    expect(queued()[0].job.request).toContain('новость');
+  });
+
+  it('does not quote the bot own non-post messages', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    await handleUpdate(groupMsg({ text: 'тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
+    expect(queued()[0].job).toEqual({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+  });
+
   it('ignores /start addressed to the bot in a group', async () => {
     vi.mocked(access.memberByTelegram).mockResolvedValue(member);
     await handleUpdate(groupMsg({ text: '/start@marlextest_bot' }) as any);
