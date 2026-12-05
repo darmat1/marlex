@@ -16,7 +16,7 @@ export const TelegramLogin: React.FC = () => {
     setMessage(null);
     setStarting(true);
     try {
-      const { data } = await authClient.$fetch<Started>('/telegram/start', { method: 'POST' });
+      const { data } = await authClient.$fetch<Started>('/telegram/start', { method: 'POST', body: {} }) // better-auth rejects a POST without a JSON body;
       if (!data?.url) return setMessage('Не удалось начать вход, попробуй ещё раз.');
       const ts = Date.now();
       setNow(ts);
