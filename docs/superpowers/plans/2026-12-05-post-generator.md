@@ -3348,10 +3348,10 @@ import { api, setPostsToken, type Me } from './lib/posts-api';
 - [ ] **Step 1: Проверка RLS старых таблиц** — пользователь выполняет в SQL-редакторе Supabase (только чтение):
 
 ```sql
-select relname, relrowsecurity from pg_class where relnamespace = 'public'::regclass and relkind = 'r' order by relname;
+select tablename, rowsecurity from pg_tables where schemaname = 'public' order by tablename;
 ```
 
-Где `relrowsecurity = false` у `user`, `session`, `account`, `verification`, `projects`, `client_profiles`: записать в `repodocs/LegacyWarning.md` (таблицы читаются через REST API по anon-ключу) и сказать пользователю; включение RLS для них — отдельное решение.
+Где `rowsecurity = false` у `user`, `session`, `account`, `verification`, `projects`, `client_profiles`: записать в `repodocs/LegacyWarning.md` (таблицы читаются через REST API по anon-ключу) и сказать пользователю; включение RLS для них — отдельное решение.
 
 - [ ] **Step 2: Миграция и бакеты** — пользователь выполняет в SQL-редакторе Supabase содержимое `drizzle/0001_post_generator.sql`, затем:
 
