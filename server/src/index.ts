@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
-import { auth, trustedOrigins } from './auth';
-import { db } from './db';
-import { projects, clientProfiles } from './db/schema';
+import { auth, trustedOrigins } from './auth.js';
+import { db } from './db/index.js';
+import { projects, clientProfiles } from './db/schema.js';
 import { eq } from 'drizzle-orm';
 
 const app = new Hono();
