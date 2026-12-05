@@ -3364,7 +3364,7 @@ on conflict (id) do nothing;
 Без `SET`, через редактор, не через пулер.
 
 - [ ] **Step 3: Бот** — пользователь создаёт бота в BotFather, сохраняет токен и имя.
-- [ ] **Step 4: Секреты** — пользователь копирует `supabase/posts.env.example` в `supabase/.env.posts`, заполняет и выполняет `supabase login` (свой аккаунт), затем `supabase secrets set --project-ref <ref> --env-file supabase/.env.posts`.
+- [ ] **Step 4: Секреты** — в `SUPERADMIN_EMAILS` только адреса, у которых уже есть аккаунт на сайте (регистрация не подтверждает email). Участников тоже добавлять после того, как они сами зарегистрировались. Пользователь копирует `supabase/posts.env.example` в `supabase/.env.posts`, заполняет и выполняет `supabase login` (свой аккаунт), затем `supabase secrets set --project-ref <ref> --env-file supabase/.env.posts`.
 - [ ] **Step 5: Выкладка функций** (с подтверждения пользователя):
 
 ```bash
@@ -3393,6 +3393,7 @@ Expected: `{"ok":true,"result":true,...}`.
   6. Сайт: пост, обложка, правка, фактчек и публикация с сайта.
   7. В админке расходы за месяц > 0; в `ai_usage` у каждого вызова есть `model`, `cost_usd` и `duration_ms`. Посмотреть самые долгие вызовы: если пост с поиском часто близок к 125 с, снизить `max_tool_calls` или обсудить платный тариф.
   8. С другого Telegram-аккаунта → «Нет доступа».
+  9. Второй участник открывает на сайте `…/posts/<id чужого поста>/publish` через консоль браузера или curl со своим токеном → 404.
 - [ ] **Step 10: Если что-то не так** — что проверить первым:
   - логи функций: Supabase Dashboard → Edge Functions → posts-bot / posts-api → Logs (ошибка 546 = кончилось время запуска);
   - расшифровка падает на `ogg` → поставить первой `openai/whisper-large-v3-turbo` в `OPENROUTER_STT_MODELS`;

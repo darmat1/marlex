@@ -33,7 +33,8 @@ export class NoCreditsError extends OpenRouterError {
   }
 }
 
-// Supabase Free: one invocation lives 150 s, so a call with tools gets 125 s and nothing is retried after a timeout.
+// Supabase Free: one invocation lives 150 s. Each budget below covers ALL fallback models of one call,
+// so a slow failure on the first model leaves the second only the rest of the budget.
 const toolsTimeout = () => Number(env('POSTS_TOOLS_TIMEOUT_MS')) || 125_000;
 const PLAIN_TIMEOUT = 45_000;
 const IMAGE_TIMEOUT = 90_000;
@@ -60,11 +61,16 @@ async function call(apiKey: string, path: string, body: unknown, timeoutMs: numb
   return payload;
 }
 
-async function withFallback<T>(models: string[], run: (model: string) => Promise<T>): Promise<T> {
+const MIN_ATTEMPT_MS = 10_000;
+
+async function withFallback<T>(models: string[], budgetMs: number, run: (model: string, timeoutMs: number) => Promise<T>): Promise<T> {
+  const deadline = Date.now() + budgetMs;
   let last: unknown = new OpenRouterError('No models configured', 500);
   for (const model of models) {
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs < MIN_ATTEMPT_MS) break; // not enough time left for another model
     try {
-      return await run(model);
+      return await run(model, timeoutMs);
     } catch (err) {
       // No credits or a timeout won't get better on the next model within the same invocation.
       if (err instanceof NoCreditsError || (err instanceof Error && err.name === 'TimeoutError')) throw err;
@@ -96,7 +102,7 @@ export interface RespondInput {
 }
 
 export function respond(cfg: AiConfig, input: RespondInput): Promise<{ text: string } & Usage> {
-  return withFallback(cfg.textModels, async (model) => {
+  return withFallback(cfg.textModels, input.tools ? toolsTimeout() : PLAIN_TIMEOUT, async (model, timeoutMs) => {
     const started = Date.now();
     const payload = await call(
       cfg.apiKey,
@@ -118,7 +124,7 @@ export function respond(cfg: AiConfig, input: RespondInput): Promise<{ text: str
             }
           : {}),
       },
-      input.tools ? toolsTimeout() : PLAIN_TIMEOUT,
+      timeoutMs,
     );
     if (payload.status === 'failed') throw new OpenRouterError(payload.error?.message ?? 'Response failed', 502);
     const text = outputText(payload);
@@ -132,7 +138,7 @@ export function image(
   prompt: string,
   references: string[],
 ): Promise<{ data: Uint8Array; mediaType: string } & Usage> {
-  return withFallback(cfg.imageModels, async (model) => {
+  return withFallback(cfg.imageModels, IMAGE_TIMEOUT, async (model, timeoutMs) => {
     const started = Date.now();
     const payload = await call(
       cfg.apiKey,
@@ -145,7 +151,7 @@ export function image(
         resolution: '2K',
         ...(references.length ? { input_references: references.map((url) => ({ type: 'image_url', image_url: { url } })) } : {}),
       },
-      IMAGE_TIMEOUT,
+      timeoutMs,
     );
     const first = payload?.data?.[0];
     if (!first?.b64_json) throw new OpenRouterError('No image returned', 502);
@@ -160,13 +166,13 @@ export function image(
 }
 
 export function transcribe(cfg: AiConfig, audio: Uint8Array, format: string): Promise<{ text: string } & Usage> {
-  return withFallback(cfg.sttModels, async (model) => {
+  return withFallback(cfg.sttModels, STT_TIMEOUT, async (model, timeoutMs) => {
     const started = Date.now();
     const payload = await call(
       cfg.apiKey,
       '/audio/transcriptions',
       { model, language: 'ru', input_audio: { data: Buffer.from(audio).toString('base64'), format } },
-      STT_TIMEOUT,
+      timeoutMs,
     );
     const text = String(payload?.text ?? '').trim();
     if (!text) throw new OpenRouterError('Empty transcription', 502);

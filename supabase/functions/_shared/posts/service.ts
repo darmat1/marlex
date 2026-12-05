@@ -64,8 +64,9 @@ export async function aiConfig(m: Member): Promise<AiConfig> {
   if (!apiKey) throw new UserError('Не задан ключ OpenRouter: добавь свой в настройках раздела «Посты»');
   return {
     apiKey,
-    textModels: modelList(m.text_models, 'OPENROUTER_TEXT_MODELS', DEFAULT_TEXT_MODELS),
-    imageModels: modelList(m.image_models, 'OPENROUTER_IMAGE_MODELS', DEFAULT_IMAGE_MODELS),
+    // Own model lists only with an own key: the shared key pays for the default models only.
+    textModels: modelList(m.openrouter_key_enc ? m.text_models : null, 'OPENROUTER_TEXT_MODELS', DEFAULT_TEXT_MODELS),
+    imageModels: modelList(m.openrouter_key_enc ? m.image_models : null, 'OPENROUTER_IMAGE_MODELS', DEFAULT_IMAGE_MODELS),
     sttModels: modelList(null, 'OPENROUTER_STT_MODELS', DEFAULT_STT_MODELS),
   };
 }
@@ -193,10 +194,11 @@ export async function publish(m: Member, post: Post): Promise<{ messageId: numbe
     await db.from('posts').update({ published_at: new Date().toISOString() }).eq('id', post.id).is('published_at', null).select('id'),
   );
   if (!claimed.length) throw new UserError('Этот пост уже опубликован', 409);
+  let sent: { message_id: number };
   try {
     const html = toTelegramHtml(post.text);
     const mode = choosePublishMode(visibleLength(post.text), !!post.cover_path);
-    const sent =
+    sent =
       mode === 'photo'
         ? await sendPhotoHtml(m.channel, await coverFile(post.cover_path!), html)
         : await sendHtml(m.channel, html, {
@@ -205,12 +207,14 @@ export async function publish(m: Member, post: Post): Promise<{ messageId: numbe
                 ? { url: coverUrl(post.cover_path!), prefer_large_media: true, show_above_text: true }
                 : { is_disabled: true },
           });
-    must(await db.from('posts').update({ channel_message_id: sent.message_id }).eq('id', post.id));
-    return { messageId: sent.message_id, url: channelPostUrl(m.channel, sent.message_id) };
   } catch (err) {
     await db.from('posts').update({ published_at: null }).eq('id', post.id);
     throw err;
   }
+  // The post is live now: a failed bookkeeping write must not un-claim it, or a retry publishes it twice.
+  const { error } = await db.from('posts').update({ channel_message_id: sent.message_id }).eq('id', post.id);
+  if (error) console.error('[posts] channel_message_id:', error.message);
+  return { messageId: sent.message_id, url: channelPostUrl(m.channel, sent.message_id) };
 }
 
 export async function listPosts(userId: string): Promise<PostDto[]> {

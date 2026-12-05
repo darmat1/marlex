@@ -129,7 +129,11 @@ async function deliverPost(chatId: number, post: service.Post) {
   const sent = await sendLong(chatId, post.text, { reply_markup: postKeyboard(post.id) });
   await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
   if (post.check_text) await sendLong(chatId, `**Проверка (не для публикации)**\n${post.check_text}`);
-  if (!post.cover_path) await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id });
+  if (!post.cover_path) {
+    await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id }).catch((err) =>
+      sendMessage(chatId, 'Обложка: ' + userMessage(err)),
+    );
+  }
 }
 
 export async function runJob(job: Job): Promise<void> {

@@ -25,6 +25,8 @@ export async function tg<T = any>(method: string, body: Record<string, unknown> 
       headers: isForm ? undefined : { 'Content-Type': 'application/json' },
       body: isForm ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
+    }).catch((err) => {
+      throw redacted(err, token);
     });
     const payload = await res.json().catch(() => ({}));
     if (payload.ok) return payload.result as T;
@@ -38,6 +40,12 @@ export async function tg<T = any>(method: string, body: Record<string, unknown> 
 }
 
 type Sent = { message_id: number };
+
+/** Deno puts the request URL, bot token included, into network error messages, and those end up in logs. */
+function redacted(err: unknown, token: string): TelegramError {
+  const message = err instanceof Error ? err.message : String(err);
+  return new TelegramError(message.replaceAll(token, '<token>'), 0);
+}
 const isParseError = (err: unknown) => err instanceof TelegramError && err.code === 400 && /parse entities/i.test(err.message);
 
 export const sendMessage = (chatId: number | string, text: string, extra: Record<string, unknown> = {}) =>
@@ -83,8 +91,9 @@ export const sendChatAction = (chatId: number, action: 'typing' | 'upload_photo'
 export async function downloadFile(fileId: string): Promise<Uint8Array> {
   const file = await tg<{ file_path?: string }>('getFile', { file_id: fileId });
   if (!file.file_path) throw new TelegramError('File is not downloadable', 400);
-  const res = await fetch(`${API}/file/bot${requireEnv('TELEGRAM_BOT_TOKEN')}/${file.file_path}`, {
-    signal: AbortSignal.timeout(30_000),
+  const token = requireEnv('TELEGRAM_BOT_TOKEN');
+  const res = await fetch(`${API}/file/bot${token}/${file.file_path}`, { signal: AbortSignal.timeout(30_000) }).catch((err) => {
+    throw redacted(err, token);
   });
   if (!res.ok) throw new TelegramError(`File download: HTTP ${res.status}`, res.status);
   return new Uint8Array(await res.arrayBuffer());

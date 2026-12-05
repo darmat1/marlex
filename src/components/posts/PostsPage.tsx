@@ -304,7 +304,7 @@ const PostsSettings: React.FC<{ me: Me; onSaved: () => void }> = ({ me, onSaved 
             )}
           </div>
           <label htmlFor="text-models" className="block text-xs text-zinc-400">
-            Модели для текста, через запятую (пусто = по умолчанию)
+            Свои модели для текста, через запятую (работают только со своим ключом; пусто = по умолчанию)
           </label>
           <input id="text-models" className={field} value={textModels} onChange={(e) => setTextModels(e.target.value)} placeholder={me.defaultTextModels} />
           <label htmlFor="image-models" className="block text-xs text-zinc-400">

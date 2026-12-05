@@ -12,7 +12,10 @@ const answer = (text: string, cost = 0.01) => ({
   usage: { cost },
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('respond', () => {
   it('falls back to the next model and reads usage.cost', async () => {
@@ -47,6 +50,17 @@ describe('respond', () => {
     const fetchMock = vi.fn().mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(respond(cfg, { system: 's', user: 'u', tools: true })).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start the next model when the shared budget is spent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = vi.fn().mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 120_000); // first model failed slowly
+      return json({ error: { message: 'slow failure' } }, 502);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(respond(cfg, { system: 's', user: 'u', tools: true })).rejects.toThrow('slow failure');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
