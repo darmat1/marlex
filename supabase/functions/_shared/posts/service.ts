@@ -229,6 +229,13 @@ export async function getOwnedPost(userId: string, id: string): Promise<Post | n
   return must(await db.from('posts').select('*').eq('id', id).eq('user_id', userId).maybeSingle());
 }
 
+/** A post the caller may act on from this chat: their own, or any post the bot delivered to this chat (group work). */
+export async function postForChat(userId: string, id: string, chatId: number): Promise<Post | null> {
+  if (!isUuid(id)) return null;
+  const post: Post | null = must(await db.from('posts').select('*').eq('id', id).maybeSingle());
+  return post && (post.user_id === userId || post.tg_chat_id === chatId) ? post : null;
+}
+
 export async function updateText(post: Post, text: string): Promise<Post> {
   if (post.published_at) throw new UserError('Опубликованный пост не меняется: сделай правку, будет новая версия', 409);
   return must(await db.from('posts').update({ text: cleanLinks(text).trim() }).eq('id', post.id).select().single());

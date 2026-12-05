@@ -4,7 +4,6 @@ import { env } from './env.ts';
 
 export interface Member {
   user_id: string;
-  telegram_user_id: number | null;
   link_code: string | null;
   link_code_expires: string | null;
   channel: string | null;
@@ -14,6 +13,12 @@ export interface Member {
   openrouter_key_enc: string | null;
   text_models: string | null;
   image_models: string | null;
+}
+
+export interface TelegramUser {
+  id: string;
+  email: string;
+  name: string;
 }
 
 export type SettingsPatch = Partial<Pick<Member, 'openrouter_key_enc' | 'text_models' | 'image_models'>>;
@@ -46,8 +51,18 @@ export async function getMember(userId: string): Promise<Member | null> {
   return must(await db.from('post_members').select('*').eq('user_id', userId).maybeSingle());
 }
 
-export async function memberByTelegram(telegramUserId: number): Promise<Member | null> {
-  return must(await db.from('post_members').select('*').eq('telegram_user_id', telegramUserId).maybeSingle());
+export async function userByTelegram(telegramId: number): Promise<TelegramUser | null> {
+  return must(await db.from('user').select('id, email, name').eq('telegram_id', telegramId).maybeSingle());
+}
+
+export async function memberByTelegram(telegramId: number): Promise<Member | null> {
+  const u = await userByTelegram(telegramId);
+  return u ? getMember(u.id) : null;
+}
+
+export async function telegramLinked(userId: string): Promise<boolean> {
+  const u = must(await db.from('user').select('telegram_id').eq('id', userId).maybeSingle());
+  return u?.telegram_id != null;
 }
 
 export async function createLinkCode(userId: string): Promise<string> {
@@ -68,12 +83,13 @@ export async function consumeLinkCode(code: string, telegramUserId: number): Pro
     must(await db.from('post_members').update({ link_code: null, link_code_expires: null }).eq('user_id', row.user_id));
     return 'expired';
   }
-  // One Telegram account belongs to one member (unique column): detach it elsewhere first.
-  must(await db.from('post_members').update({ telegram_user_id: null }).eq('telegram_user_id', telegramUserId));
+  // One Telegram account belongs to one user (unique column): detach it elsewhere first.
+  must(await db.from('user').update({ telegram_id: null }).eq('telegram_id', telegramUserId).neq('id', row.user_id));
+  must(await db.from('user').update({ telegram_id: telegramUserId, updatedAt: now() }).eq('id', row.user_id));
   must(
     await db
       .from('post_members')
-      .update({ telegram_user_id: telegramUserId, link_code: null, link_code_expires: null, updated_at: now() })
+      .update({ link_code: null, link_code_expires: null, updated_at: now() })
       .eq('user_id', row.user_id),
   );
   return 'ok';
@@ -103,7 +119,9 @@ export async function listMembers(): Promise<MemberSummary[]> {
   const members: Member[] = must(await db.from('post_members').select('*').order('created_at'));
   if (!members.length) return [];
   const ids = members.map((m) => m.user_id);
-  const users: { id: string; email: string; name: string }[] = must(await db.from('user').select('id, email, name').in('id', ids));
+  const users: { id: string; email: string; name: string; telegram_id: number | null }[] = must(
+    await db.from('user').select('id, email, name, telegram_id').in('id', ids),
+  );
   const today = new Date();
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)).toISOString();
   // ponytail: sums rows in JS (PostgREST aggregates are off by default); fine below ~1000 model calls a month.
@@ -120,7 +138,7 @@ export async function listMembers(): Promise<MemberSummary[]> {
       userId: m.user_id,
       email: u?.email ?? '',
       name: u?.name ?? '',
-      telegramLinked: m.telegram_user_id !== null,
+      telegramLinked: u?.telegram_id != null,
       channel: m.channel,
       promptEditor: m.prompt_editor,
       promptFactcheck: m.prompt_factcheck,
@@ -192,4 +210,73 @@ export async function deleteCoverRef(id: string) {
   if (!row) return;
   must(await db.storage.from(REFS).remove([row.path]));
   must(await db.from('post_cover_refs').delete().eq('id', id));
+}
+
+// ─── Group invites & Telegram login ───────────────────────
+
+const INVITE_TTL_MS = 7 * 86_400_000;
+
+export async function createInvite(chatId: number, messageId: number, createdBy: string) {
+  must(
+    await db.from('telegram_invites').insert({
+      chat_id: chatId,
+      message_id: messageId,
+      created_by: createdBy,
+      expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
+    }),
+  );
+}
+
+/** null when the message is not an invite. */
+export async function inviteStatus(chatId: number, messageId: number): Promise<'active' | 'expired' | null> {
+  const row = must(
+    await db.from('telegram_invites').select('expires_at').eq('chat_id', chatId).eq('message_id', messageId).maybeSingle(),
+  );
+  if (!row) return null;
+  return new Date(row.expires_at) > new Date() ? 'active' : 'expired';
+}
+
+async function ensureMember(userId: string) {
+  must(await db.from('post_members').upsert({ user_id: userId }, { onConflict: 'user_id', ignoreDuplicates: true }));
+}
+
+export type GrantResult = { kind: 'created' | 'existing'; name: string } | { kind: 'email_taken' } | { kind: 'email_forbidden' };
+
+/**
+ * Account for a person who answered an invite. Never attaches the Telegram id to an existing account found by email:
+ * anyone could type someone else's email and then sign in to that account through Telegram.
+ */
+export async function grantFromTelegram(telegramId: number, name: string, email: string): Promise<GrantResult> {
+  const linked = await userByTelegram(telegramId);
+  if (linked) {
+    await ensureMember(linked.id);
+    return { kind: 'existing', name: linked.name };
+  }
+  if (isSuperadmin(email)) return { kind: 'email_forbidden' };
+  const taken = must(await db.from('user').select('id').eq('email', email).maybeSingle());
+  if (taken) return { kind: 'email_taken' };
+  const id = crypto.randomUUID();
+  // better-auth columns are timestamp without time zone holding UTC wall time; an ISO string stores exactly that.
+  const ts = now();
+  must(await db.from('user').insert({ id, name, email, emailVerified: false, telegram_id: telegramId, createdAt: ts, updatedAt: ts }));
+  await ensureMember(id);
+  return { kind: 'created', name };
+}
+
+export async function loginRequest(code: string): Promise<{ status: string; expires_at: string } | null> {
+  return must(await db.from('telegram_login_requests').select('status, expires_at').eq('code', code).maybeSingle());
+}
+
+/** One conditional update, so a request is decided once and never after it expired. */
+export async function decideLogin(code: string, userId: string, approve: boolean): Promise<boolean> {
+  const rows: unknown[] = must(
+    await db
+      .from('telegram_login_requests')
+      .update({ status: approve ? 'approved' : 'denied', user_id: approve ? userId : null })
+      .eq('code', code)
+      .eq('status', 'pending')
+      .gt('expires_at', now())
+      .select('code'),
+  );
+  return rows.length > 0;
 }

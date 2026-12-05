@@ -125,3 +125,14 @@
 - Decision: (B). Функции `posts-api` (сайт, админка) и `posts-bot` (вебхук, задачи), общая логика в `supabase/functions/_shared/posts/`. Тариф Free: 150 с на запуск, поэтому каждый долгий шаг бота идёт отдельным самовызовом, вызов модели с поиском ограничен 125 с. Вход с сайта: токен сессии better-auth в `Authorization`, проверка по таблице `session`. Данные через supabase-js с сервисным ключом, новые таблицы с RLS без политик; схема остаётся в Drizzle. OpenRouter (Responses API с `openrouter:web_search`/`openrouter:web_fetch`, `/images`, `/audio/transcriptions`) через один помощник на `fetch`: `openai` SDK эти эндпоинты не описывает, осознанное исключение из ADR-009. Суперадмин: `SUPERADMIN_EMAILS`. Свои ключи участников зашифрованы (AES-GCM, `MEMBER_KEYS_SECRET`). Промпты в коде на английском, примеры на русском.
 - Governs: [[architecture]], [[security]], [[data_model]], [[testing]]
 - Consequences: новый рантайм Deno в репозитории (`supabase/functions/`, `deno check`), новые таблицы `post_members`, `post_cover_refs`, `posts`, `ai_usage` и бакеты `post-covers` (публичный), `post-cover-refs`; функции выкладываются вручную `supabase functions deploy`; публикация в канал только после подтверждения человеком; при переходе на платный тариф сайту понадобится фоновая генерация.
+
+<a id="ADR-012"></a>
+## ADR-012: Вход через Telegram-бота и Telegram ID на `user`
+- Date: 2026-12-05 · Status: accepted · Level: specialist · Accepted by: user
+- Supersedes: none (уточняет ADR-011: сессии входа через Telegram выдаются на Vercel)
+- Sources: docs/superpowers/specs/2026-12-05-telegram-groups-login-design.md
+- Context: команде нужен вход на сайт через Telegram-бота и работа бота в общей группе с выдачей доступа без регистрации на сайте. Подписанную cookie-сессию better-auth может выдать только сервер с `BETTER_AUTH_SECRET` (Vercel), а не Supabase Edge Functions.
+- Options: (A) плагин better-auth на Vercel (`server/src/telegram-login.ts`) + подтверждение запроса ботом в общей БД + перенос `telegram_id` на `user`; (B) Telegram Login Widget на сайте.
+- Decision: (A). Сессии выдаются плагином better-auth на Vercel (`POST /api/auth/telegram/start` и `/poll`), а бот в Supabase подтверждает запрос в таблице `telegram_login_requests`; `telegram_id` перенесён из `post_members` на `user`. Telegram Login Widget отклонён: требует `/setdomain`, всплывающего подтверждения по номеру телефона и не решает групповой сценарий.
+- Governs: [[architecture]], [[security]], [[data_model]]
+- Consequences: новые переменные `TELEGRAM_BOT_USERNAME` (Vercel) и `SITE_URL` (Supabase); таблицы `telegram_login_requests` и `telegram_invites` с RLS без политик; `user.telegram_id` как единый источник привязки Telegram (см. [[data_model]], [[security]]).

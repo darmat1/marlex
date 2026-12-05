@@ -6,6 +6,7 @@ vi.mock('../_shared/posts/access.ts', () => ({
   sessionUser: vi.fn(),
   getMember: vi.fn(),
   isSuperadmin: vi.fn(),
+  telegramLinked: vi.fn().mockResolvedValue(false),
   listMembers: vi.fn().mockResolvedValue([]),
 }));
 vi.mock('../_shared/posts/service.ts', () => {
@@ -89,5 +90,13 @@ describe('posts-api', () => {
     expect((await call('/admin/members')).status).toBe(403);
     vi.mocked(access.isSuperadmin).mockReturnValue(true);
     expect((await call('/admin/members')).status).toBe(200);
+  });
+
+  it('reads telegramLinked from access for members on /me', async () => {
+    vi.mocked(access.telegramLinked).mockResolvedValue(true);
+    const res = await call('/me');
+    expect(res.status).toBe(200);
+    expect(access.telegramLinked).toHaveBeenCalledWith('u1');
+    expect((await res.json()).telegramLinked).toBe(true);
   });
 });

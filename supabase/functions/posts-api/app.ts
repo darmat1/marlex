@@ -83,7 +83,7 @@ app.get('/me', async (c) => {
   return c.json({
     member: !!m,
     superadmin: access.isSuperadmin(c.get('email')),
-    telegramLinked: m?.telegram_user_id != null,
+    telegramLinked: m ? await access.telegramLinked(c.get('userId')) : false,
     channel: m?.channel ?? null,
     keyHint,
     textModels: m?.text_models ?? null,
