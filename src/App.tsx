@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Header } from './components/layout/Header';
 import { StudioLayout } from './components/studio/StudioLayout';
 import { MultiChannelTabs } from './components/channels/MultiChannelTabs';
@@ -10,6 +10,10 @@ import { useSession } from './lib/auth-client';
 import { useMarlexStore } from './lib/store/useMarlexStore';
 import { isElectron } from './lib/runtime';
 import { RefreshCw } from 'lucide-react';
+import { PostsPage } from './components/posts/PostsPage';
+import { AdminPage } from './components/posts/AdminPage';
+import type { AppTab } from './components/layout/Header';
+import { api, setPostsToken, type Me } from './lib/posts-api';
 
 export function App() {
   const inElectron = isElectron();
@@ -28,7 +32,7 @@ export function App() {
   }
 
   const { data: session, isPending, error, refetch } = useSession();
-  const [activeTab, setActiveTab] = useState<'studio' | 'channels' | 'history'>('studio');
+  const [activeTab, setActiveTab] = useState<AppTab>('studio');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [authTimedOut, setAuthTimedOut] = useState(false);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
@@ -41,6 +45,18 @@ export function App() {
       syncUserWithProjects(session.user);
     }
   }, [session?.user, syncUserWithProjects]);
+
+  // Post generator (Supabase Edge Function posts-api): authorised by the better-auth session token.
+  const [me, setMe] = useState<Me | null>(null);
+  const loadMe = useCallback(() => {
+    api<Me>('/me').then(setMe).catch(() => setMe(null));
+  }, []);
+  const sessionToken = session?.session?.token ?? null;
+  useEffect(() => {
+    setPostsToken(sessionToken);
+    if (sessionToken) loadMe();
+    else setMe(null);
+  }, [sessionToken, loadMe]);
 
   // Safety timeout to prevent hanging on initial load if server is warming up
   useEffect(() => {
@@ -96,12 +112,16 @@ export function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        showPosts={!!me?.member}
+        showAdmin={!!me?.superadmin}
       />
 
       {/* Main Studio Views */}
       <main className="flex-1 flex overflow-hidden">
         {activeTab === 'studio' && <StudioLayout />}
         {activeTab === 'channels' && <MultiChannelTabs />}
+        {activeTab === 'posts' && me?.member && <PostsPage me={me} onMeChange={loadMe} />}
+        {activeTab === 'admin' && me?.superadmin && <AdminPage />}
       </main>
 
       {/* LLM & Global App Settings Modal */}
