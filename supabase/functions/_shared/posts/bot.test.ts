@@ -34,6 +34,7 @@ vi.mock('./service.ts', () => {
     postForChat: vi.fn(),
     setTelegramMessages: vi.fn(),
     postByTelegramMessage: vi.fn(),
+    postCost: vi.fn(),
   };
 });
 vi.mock('./telegram.ts', () => ({
@@ -227,6 +228,32 @@ describe('handleUpdate', () => {
     vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
     await handleUpdate(groupMsg({ text: 'тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
     expect(queued()[0].job).toEqual({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+  });
+
+  it('adds the post cost under «Проверка»', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue({ ...post, check_text: 'факт — ссылка', cover_path: 'x.png' });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.314, unpriced: 0 });
+    await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
+    const texts = vi.mocked(telegram.sendHtml).mock.calls.map((c) => c[1]);
+    expect(texts.some((t) => t.includes('Проверка') && t.includes('💰 Всего за пост: $0,31'))).toBe(true);
+  });
+
+  it('puts the running total on the cover caption', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.getOwnedPost).mockResolvedValue(post);
+    vi.mocked(service.makeCover).mockResolvedValue({ ...post, cover_path: 'c.png' });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.45, unpriced: 0 });
+    await runJob({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+    expect(vi.mocked(telegram.sendPhoto).mock.calls[0][2]).toMatchObject({ caption: '💰 Всего за пост: $0,45' });
+  });
+
+  it('still delivers when the cost lookup fails', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue({ ...post, check_text: 'факт', cover_path: 'x.png' });
+    vi.mocked(service.postCost).mockRejectedValue(new Error('db down'));
+    await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
+    expect(vi.mocked(telegram.sendHtml).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it('ignores /start addressed to the bot in a group', async () => {

@@ -143,3 +143,14 @@ export function firstLine(text: string): string {
 }
 
 export const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+/** Dollars the Russian way: $0,31; under a cent shows as <$0,01. */
+export function usd(n: number): string {
+  return n < 0.005 ? '<$0,01' : `$${n.toFixed(2).replace('.', ',')}`;
+}
+
+/** Footer for the bot's reports: what the post (with all its versions) has cost so far. */
+export function costLine(cost: { usd: number; unpriced: number }): string {
+  const tail = cost.unpriced ? ` (и ${cost.unpriced} выз. без цены)` : '';
+  return `💰 Всего за пост: ${usd(cost.usd)}${tail}`;
+}

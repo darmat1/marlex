@@ -1,6 +1,6 @@
 import * as access from './access.ts';
 import { background, env, requireEnv } from './env.ts';
-import { chunks, toTelegramHtml } from './format.ts';
+import { chunks, costLine, toTelegramHtml, usd } from './format.ts';
 import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply, withQuotedMaterial } from './group.ts';
 import { NoCreditsError } from './openrouter.ts';
 import { sameSecret } from './secrets.ts';
@@ -133,10 +133,22 @@ export async function handleBotRequest(req: Request): Promise<Response> {
   return Response.json({ ok: true });
 }
 
+/** «Всего за пост» footer; a failed lookup must not stop the delivery. */
+async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise<string> {
+  try {
+    return costLine(await service.postCost(post));
+  } catch (err) {
+    console.error('[posts-bot] cost', err);
+    return '';
+  }
+}
+
 async function deliverPost(chatId: number, post: service.Post) {
   const sent = await sendLong(chatId, post.text, { reply_markup: postKeyboard(post.id) });
   await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
-  if (post.check_text) await sendLong(chatId, `**Проверка (не для публикации)**\n${post.check_text}`);
+  const cost = await costFooter(post);
+  if (post.check_text) await sendLong(chatId, `**Проверка (не для публикации)**\n${post.check_text}${cost ? `\n\n${cost}` : ''}`);
+  else if (cost) await sendMessage(chatId, cost);
   if (!post.cover_path) {
     await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id }).catch((err) =>
       sendMessage(chatId, 'Обложка: ' + userMessage(err)),
@@ -158,19 +170,24 @@ export async function runJob(job: Job): Promise<void> {
       const found = await service.findTopics(m);
       // ponytail: a topic button re-reads only the last chunk's text; fine while the list fits in 3900 chars.
       const extra = found.topics.length ? { reply_markup: topicsKeyboard(found.topics.map((t) => t.n)) } : {};
-      await sendLong(chatId, found.text, extra, 3900);
+      const text = found.costUsd != null ? `${found.text}\n\n💰 Подборка тем: ${usd(found.costUsd)}` : found.text;
+      await sendLong(chatId, text, extra, 3900);
       return;
     }
     const post = await service.getOwnedPost(m.user_id, job.postId);
     if (!post) return;
     if (job.kind === 'edit') return await deliverPost(chatId, await service.editPost(m, post, job.instruction, 'telegram'));
     if (job.kind === 'factcheck') {
-      await sendLong(chatId, await service.factcheck(m, post));
+      const report = await service.factcheck(m, post);
+      const cost = await costFooter(post);
+      await sendLong(chatId, cost ? `${report}\n\n${cost}` : report);
       return;
     }
     const updated = await service.makeCover(m, post, job.instruction);
+    const caption = await costFooter(post);
     const sent = await sendPhoto(chatId, await service.coverFile(updated.cover_path!), {
       reply_markup: JSON.stringify(coverKeyboard(post.id)),
+      ...(caption ? { caption } : {}),
     });
     await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_cover_message_id: sent.message_id });
   } catch (err) {
