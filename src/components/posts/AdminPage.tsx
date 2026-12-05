@@ -114,6 +114,38 @@ const MemberCard: React.FC<{ m: MemberSummary; defaults: DefaultPrompts | null; 
         Канал для публикации (бот должен быть в нём администратором)
       </label>
       <input id={`ch-${m.userId}`} className={field} value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="@channel или -100…" />
+      <div className="space-y-2">
+        <p className="text-xs text-zinc-400">Примеры обложек: бот повторит их стиль, но не содержание (до 4 картинок)</p>
+        <div className="flex flex-wrap gap-2">
+          {m.refs.map((ref) => (
+            <div key={ref.id} className="relative">
+              <img src={ref.url} alt="Пример обложки" className="h-28 rounded border border-zinc-800" />
+              <button
+                aria-label="Удалить пример"
+                className="absolute right-1 top-1 rounded bg-zinc-950/80 px-1 text-xs text-zinc-200"
+                onClick={() => call(() => api(`/admin/refs/${ref.id}`, { method: 'DELETE' }), 'Пример удалён')}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+        {m.refs.length < 4 && (
+          <label className={`${secondary} inline-block cursor-pointer`}>
+            + Загрузить картинку
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) call(async () => api(`/admin/members/${m.userId}/refs`, { body: { dataUrl: await shrink(file) } }), 'Пример добавлен');
+              }}
+            />
+          </label>
+        )}
+      </div>
       {PROMPTS.map(([key, label, def]) => (
         <div key={key} className="space-y-1">
           <div className="flex items-center justify-between">
@@ -132,36 +164,6 @@ const MemberCard: React.FC<{ m: MemberSummary; defaults: DefaultPrompts | null; 
           />
         </div>
       ))}
-      <div className="space-y-2">
-        <p className="text-xs text-zinc-400">Примеры обложек для стиля (до 4)</p>
-        <div className="flex flex-wrap gap-2">
-          {m.refs.map((ref) => (
-            <div key={ref.id} className="relative">
-              <img src={ref.url} alt="Пример обложки" className="h-28 rounded border border-zinc-800" />
-              <button
-                aria-label="Удалить пример"
-                className="absolute right-1 top-1 rounded bg-zinc-950/80 px-1 text-xs text-zinc-200"
-                onClick={() => call(() => api(`/admin/refs/${ref.id}`, { method: 'DELETE' }), 'Пример удалён')}
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
-        {m.refs.length < 4 && (
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            aria-label="Добавить пример обложки"
-            className="text-xs text-zinc-400"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) call(async () => api(`/admin/members/${m.userId}/refs`, { body: { dataUrl: await shrink(file) } }), 'Пример добавлен');
-            }}
-          />
-        )}
-      </div>
       <div className="flex flex-wrap gap-2">
         <button className={primary} onClick={() => call(() => api(`/admin/members/${m.userId}`, { method: 'PUT', body: { channel, ...prompts } }), 'Сохранено')}>
           Сохранить

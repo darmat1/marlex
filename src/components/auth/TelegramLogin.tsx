@@ -10,18 +10,25 @@ export const TelegramLogin: React.FC = () => {
   const [req, setReq] = useState<(Started & { until: number }) | null>(null);
   const [starting, setStarting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
 
   const start = async () => {
     setMessage(null);
     setStarting(true);
+    const electronApi = (window as any).electronAPI;
+    // Open the tab inside the click so popup blockers allow it; the URL arrives after the fetch.
+    const tab = electronApi?.openExternalUrl ? null : window.open('', '_blank');
+    if (tab) tab.opener = null;
     try {
-      const { data } = await authClient.$fetch<Started>('/telegram/start', { method: 'POST', body: {} }) // better-auth rejects a POST without a JSON body;
-      if (!data?.url) return setMessage('Не удалось начать вход, попробуй ещё раз.');
-      const ts = Date.now();
-      setNow(ts);
-      setReq({ ...data, until: ts + data.expiresIn * 1000 });
+      const { data } = await authClient.$fetch<Started>('/telegram/start', { method: 'POST', body: {} }); // better-auth rejects a POST without a JSON body
+      if (!data?.url) {
+        tab?.close();
+        return setMessage('Не удалось начать вход, попробуй ещё раз.');
+      }
+      if (electronApi?.openExternalUrl) electronApi.openExternalUrl(data.url);
+      else if (tab) tab.location.href = data.url;
+      setReq({ ...data, until: Date.now() + data.expiresIn * 1000 });
     } catch {
+      tab?.close();
       setMessage('Не удалось начать вход, попробуй ещё раз.');
     } finally {
       setStarting(false);
@@ -32,9 +39,7 @@ export const TelegramLogin: React.FC = () => {
     if (!req) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    const countdown = setInterval(() => setNow(Date.now()), 1000);
     const tick = async () => {
-      setNow(Date.now());
       try {
         const { data } = await authClient.$fetch<Poll>('/telegram/poll', {
           method: 'POST',
@@ -63,13 +68,8 @@ export const TelegramLogin: React.FC = () => {
     return () => {
       stopped = true;
       clearTimeout(timer);
-      clearInterval(countdown);
     };
   }, [req]);
-
-  const left = req ? Math.max(0, Math.round((req.until - now) / 1000)) : 0;
-  const mins = Math.floor(left / 60);
-  const secs = String(left % 60).padStart(2, '0');
 
   return (
     <div className="flex flex-col">
@@ -81,7 +81,7 @@ export const TelegramLogin: React.FC = () => {
           className="w-full py-2.5 px-3 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-amber-500/50 text-zinc-200 hover:text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
         >
           <Send className="w-3.5 h-3.5 text-amber-400" />
-          <span>{starting ? 'Создаём ссылку...' : 'Войти через Telegram'}</span>
+          <span>{starting ? 'Открываем Telegram...' : 'Войти через Telegram'}</span>
         </button>
       ) : (
         <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-zinc-950 border border-zinc-800">
@@ -95,9 +95,7 @@ export const TelegramLogin: React.FC = () => {
             <span>Открыть Telegram</span>
           </a>
           <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
-            <span>
-              Нажми «Войти» в боте. Осталось {mins}:{secs}
-            </span>
+            <span>Жду подтверждения: нажми «✅ Войти» в боте. Telegram не открылся? Кнопка выше.</span>
             <button
               type="button"
               onClick={() => setReq(null)}
