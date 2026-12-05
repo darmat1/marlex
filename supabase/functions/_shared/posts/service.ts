@@ -158,15 +158,6 @@ export async function postCost(post: Pick<Post, 'id' | 'parent_id'>): Promise<{ 
   return { usd: ok.reduce((sum, r) => sum + (r.cost_usd ?? 0), 0), unpriced: ok.filter((r) => r.cost_usd == null).length };
 }
 
-export async function factcheck(m: Member, post: Post): Promise<string> {
-  const cfg = await aiConfig(m);
-  const res = await track(m.user_id, post.id, 'factcheck', () =>
-    respond(cfg, { system: P.factcheckPrompt(m), user: P.factcheckRequest(post.text, post.check_text, post.cover_prompt), tools: true }),
-  );
-  must(await db.from('posts').update({ factcheck: res.text }).eq('id', post.id));
-  return res.text;
-}
-
 async function dropCoverIfUnused(path: string | null) {
   if (!path) return;
   const { count } = await db.from('posts').select('id', { count: 'exact', head: true }).eq('cover_path', path);

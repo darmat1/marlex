@@ -379,13 +379,11 @@ describe('handleUpdate', () => {
     expect(access.grantFromTelegram).not.toHaveBeenCalled();
   });
 
-  it('queues factcheck under the post author in a group callback', async () => {
+  it('no longer runs a paid factcheck from old buttons', async () => {
     vi.mocked(access.memberByTelegram).mockResolvedValue(member);
-    vi.mocked(service.postForChat).mockResolvedValue({ ...post, user_id: 'u2' });
-    vi.mocked(access.getMember).mockResolvedValue(authorMember);
     await handleUpdate(callback(`fc:${post.id}`) as any);
-    expect(service.postForChat).toHaveBeenCalledWith('u1', post.id, -100);
-    expect(queued()[0].job).toEqual({ kind: 'factcheck', userId: 'u2', chatId: -100, postId: post.id });
+    expect(queued()).toEqual([]);
+    expect(vi.mocked(telegram.answerCallbackQuery).mock.calls[0][1]).toContain('MCP');
   });
 
   it('publishes to the post author channel on group ok callback', async () => {

@@ -54,7 +54,6 @@ export type Job = { userId: string; chatId: number } & (
   | { kind: 'topic_post'; topicsText: string; n: number }
   | { kind: 'topics' }
   | { kind: 'edit'; postId: string; instruction: string }
-  | { kind: 'factcheck'; postId: string }
   | { kind: 'cover'; postId: string; instruction?: string; costMessageId?: number }
 );
 
@@ -91,7 +90,6 @@ type Button = { text: string; callback_data: string };
 const postKeyboard = (id: string) => ({
   inline_keyboard: [
     [
-      { text: '🔎 Фактчек', callback_data: `fc:${id}` },
       { text: '🔄 Обложка', callback_data: `cov:${id}` },
       { text: '📢 В канал', callback_data: `pub:${id}` },
     ],
@@ -193,12 +191,6 @@ export async function runJob(job: Job): Promise<void> {
     const post = await service.getOwnedPost(m.user_id, job.postId);
     if (!post) return;
     if (job.kind === 'edit') return await deliverPost(chatId, await service.editPost(m, post, job.instruction, 'telegram'));
-    if (job.kind === 'factcheck') {
-      const report = await service.factcheck(m, post);
-      const cost = await costFooter(post);
-      await sendLong(chatId, cost ? `${report}\n\n${cost}` : report);
-      return;
-    }
     const updated = await service.makeCover(m, post, job.instruction);
     const cost = await costFooter(post);
     if (updated.tg_chat_id === chatId && updated.tg_post_message_id) {
@@ -437,6 +429,11 @@ async function handleCallback(q: TgCallback): Promise<void> {
   }
   const requesterBase = { userId: m.user_id, chatId };
   try {
+    if (action === 'fc') {
+      // Factcheck runs only in the member's own agent over MCP (their subscription): via OpenRouter it cost more than the post.
+      await answerCallbackQuery(q.id, 'Фактчек теперь делает твой агент через MCP, по подписке.');
+      return;
+    }
     if (action === 't') {
       await answerCallbackQuery(q.id);
       await sendMessage(chatId, 'Пишу пост, это до 2 минут…');
@@ -459,11 +456,6 @@ async function handleCallback(q: TgCallback): Promise<void> {
       throw new service.UserError('Автор поста больше не участник.');
     }
     const base = { userId: author.user_id, chatId };
-    if (action === 'fc') {
-      await answerCallbackQuery(q.id, 'Проверяю, это до 2 минут');
-      await queueJob({ ...base, kind: 'factcheck', postId: post.id });
-      return;
-    }
     if (action === 'cov') {
       await answerCallbackQuery(q.id, 'Перерисовываю');
       await queueJob({ ...base, kind: 'cover', postId: post.id });

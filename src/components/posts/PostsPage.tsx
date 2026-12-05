@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image as ImageIcon, Loader2, Megaphone, Search, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { Image as ImageIcon, Loader2, Megaphone, Search, Send, Sparkles } from 'lucide-react';
 import { api, errorText, type Me, type PostDto, type TopicsDto } from '../../lib/posts-api';
 
 export const box = 'rounded-xl border border-zinc-800 bg-zinc-900/60 p-4';
@@ -81,12 +81,6 @@ export const PostsPage: React.FC<{ me: Me; onMeChange: () => void }> = ({ me, on
     if (p) show(p);
   };
 
-  const factcheck = async () => {
-    if (!post) return;
-    const r = await run('Проверяю факты, это до 2 минут…', () => api<{ factcheck: string }>(`/posts/${post.id}/factcheck`, { body: {} }));
-    if (r) setPost({ ...post, factcheck: r.factcheck });
-  };
-
   const publish = async () => {
     if (!post || !me.channel || !window.confirm(`Опубликовать в ${me.channel}?`)) return;
     const r = await run('Публикую…', () => api<{ url: string | null }>(`/posts/${post.id}/publish`, { body: {} }));
@@ -151,9 +145,6 @@ export const PostsPage: React.FC<{ me: Me; onMeChange: () => void }> = ({ me, on
               <div className="flex flex-wrap gap-2">
                 <button className={secondary} disabled={!!busy || draft === post.text || !!post.published_at} onClick={saveText}>
                   Сохранить текст
-                </button>
-                <button className={secondary} disabled={!!busy} onClick={factcheck}>
-                  <ShieldCheck className="h-3.5 w-3.5" /> Фактчек
                 </button>
                 <button className={primary} disabled={!!busy || !me.channel || !!post.published_at} onClick={publish}>
                   <Megaphone className="h-3.5 w-3.5" /> {post.published_at ? 'Опубликован' : 'В канал'}
