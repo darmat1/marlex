@@ -131,7 +131,7 @@ export async function editPost(m: Member, post: Post, instruction: string, sourc
   });
 }
 
-export async function findTopics(m: Member): Promise<{ text: string; topics: Topic[] }> {
+export async function findTopics(m: Member): Promise<{ text: string; topics: Topic[]; costUsd: number | null }> {
   const recent: { text: string }[] = must(
     await db.from('posts').select('text').eq('user_id', m.user_id).order('created_at', { ascending: false }).limit(20),
   );
@@ -139,7 +139,23 @@ export async function findTopics(m: Member): Promise<{ text: string; topics: Top
   const res = await track(m.user_id, null, 'topics', () =>
     respond(cfg, { system: P.editorPrompt(m), user: P.topicsRequest(recent.map((r) => firstLine(r.text))), tools: true }),
   );
-  return { text: res.text, topics: parseTopics(res.text) };
+  return { text: res.text, topics: parseTopics(res.text), costUsd: res.costUsd };
+}
+
+/** Spent on a post and all its earlier versions: an edit is a new row whose parent_id points back. */
+export async function postCost(post: Pick<Post, 'id' | 'parent_id'>): Promise<{ usd: number; unpriced: number }> {
+  const ids = [post.id];
+  // ponytail: one query per version; edit chains stay a handful long.
+  for (let parent = post.parent_id; parent && ids.length < 30; ) {
+    ids.push(parent);
+    const row: { parent_id: string | null } | null = must(await db.from('posts').select('parent_id').eq('id', parent).maybeSingle());
+    parent = row?.parent_id ?? null;
+  }
+  const rows: { cost_usd: number | null; error: string | null }[] = must(
+    await db.from('ai_usage').select('cost_usd, error').in('post_id', ids),
+  );
+  const ok = rows.filter((r) => !r.error);
+  return { usd: ok.reduce((sum, r) => sum + (r.cost_usd ?? 0), 0), unpriced: ok.filter((r) => r.cost_usd == null).length };
 }
 
 export async function factcheck(m: Member, post: Post): Promise<string> {

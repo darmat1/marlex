@@ -16,6 +16,8 @@ import {
   toTelegramHtml,
   unfence,
   visibleLength,
+  costLine,
+  usd,
 } from './format.ts';
 
 describe('cleanUrl', () => {
@@ -120,4 +122,11 @@ describe('small helpers', () => {
     expect(isUuid('0b7c2f2e-8a1d-4a5e-9a51-2a8f3c1d9e00')).toBe(true);
     expect(isUuid('1; drop table')).toBe(false);
   });
+});
+
+describe('usd and costLine', () => {
+  it('formats dollars with a comma', () => expect(usd(0.314)).toBe('$0,31'));
+  it('under a cent', () => expect(usd(0.003)).toBe('<$0,01'));
+  it('cost line', () => expect(costLine({ usd: 0.45, unpriced: 0 })).toBe('💰 Всего за пост: $0,45'));
+  it('mentions calls without a price', () => expect(costLine({ usd: 0.3, unpriced: 1 })).toBe('💰 Всего за пост: $0,30 (и 1 выз. без цены)'));
 });
