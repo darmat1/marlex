@@ -54,3 +54,11 @@ export function parseAccessReply(text: string, fallbackName: string): { name: st
   const name = (rest || fallbackName.trim() || 'Без имени').slice(0, 100);
   return { name, email };
 }
+
+/**
+ * Request for a post written from a quoted chat message: the quote is the material, the user's note is the task.
+ * English wrapper by project rule (technical prompts in English); the material and the note stay as written.
+ */
+export function withQuotedMaterial(note: string, quoted: string): string {
+  return `Material from the chat (a quoted message):\n"""\n${quoted}\n"""\n\nTask: ${note || 'Write a post based on this material.'}`;
+}

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply } from './group.ts';
+import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply, withQuotedMaterial } from './group.ts';
 
 const BOT = 'marlextest_bot';
 const BOT_ID = 777;
@@ -36,4 +36,12 @@ describe('parseAccessReply', () => {
 describe('misc', () => {
   it('bot id from token', () => expect(botIdFromToken('777:AAbb')).toBe(777));
   it('display name', () => expect(displayName({ id: 1, first_name: 'Мария', last_name: 'Ши' })).toBe('Мария Ши'));
+});
+
+describe('withQuotedMaterial', () => {
+  it('quote is the material, note is the task', () =>
+    expect(withQuotedMaterial('акцент на цифрах', 'Стартап X привлёк $5 млн')).toBe(
+      'Material from the chat (a quoted message):\n"""\nСтартап X привлёк $5 млн\n"""\n\nTask: акцент на цифрах',
+    ));
+  it('default task without a note', () => expect(withQuotedMaterial('', 'текст')).toContain('Task: Write a post based on this material.'));
 });

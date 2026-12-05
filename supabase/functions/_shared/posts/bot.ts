@@ -1,7 +1,7 @@
 import * as access from './access.ts';
 import { background, env, requireEnv } from './env.ts';
 import { chunks, toTelegramHtml } from './format.ts';
-import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply } from './group.ts';
+import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply, withQuotedMaterial } from './group.ts';
 import { NoCreditsError } from './openrouter.ts';
 import { sameSecret } from './secrets.ts';
 import * as service from './service.ts';
@@ -35,7 +35,7 @@ interface TgMessage {
   caption?: string;
   voice?: TgAudio;
   audio?: TgAudio;
-  reply_to_message?: { message_id: number; from?: TgUser };
+  reply_to_message?: { message_id: number; from?: TgUser; text?: string; caption?: string };
 }
 interface TgCallback {
   id: string;
@@ -70,7 +70,7 @@ const MAX_VOICE_SECONDS = 600;
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // Bot API download limit
 const botName = () => requireEnv('TELEGRAM_BOT_USERNAME');
 const botId = () => botIdFromToken(requireEnv('TELEGRAM_BOT_TOKEN'));
-const siteUrl = () => env('SITE_URL') || 'https://marlex.vercel.app';
+const siteUrl = () => env('SITE_URL') || 'https://marlex.vercel.app/app';
 const GROUP_TYPES = new Set(['group', 'supergroup']);
 const LOGIN_CODE = /^[0-9a-f]{20}$/;
 
@@ -330,7 +330,10 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
       input = await service.transcribeVoice(m, audio, AUDIO_FORMATS[voice.mime_type ?? 'audio/ogg'] ?? 'ogg');
       await sendMessage(chatId, `🎙 ${input}`);
     }
-    if (!input) return;
+    // A reply to someone's message (not the bot's) brings that message in as material for a new post.
+    const quotedMsg = msg.reply_to_message;
+    const quoted = quotedMsg && quotedMsg.from?.id !== botId() ? (quotedMsg.text ?? quotedMsg.caption ?? '').trim() : '';
+    if (!input && !quoted) return;
 
     if (isTopicsCommand(input)) {
       await sendMessage(chatId, 'Ищу темы, это до 2 минут…');
@@ -355,7 +358,7 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
       return;
     }
     await sendMessage(chatId, 'Пишу пост, это до 2 минут…');
-    await queueJob({ ...base, kind: 'post', request: input });
+    await queueJob({ ...base, kind: 'post', request: quoted ? withQuotedMaterial(input, quoted) : input });
   } catch (err) {
     await sendMessage(chatId, userMessage(err));
   }
