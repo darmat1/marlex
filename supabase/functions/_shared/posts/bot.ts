@@ -76,7 +76,12 @@ const LOGIN_CODE = /^[0-9a-f]{20}$/;
 
 export function userMessage(err: unknown): string {
   if (err instanceof service.UserError) return err.message;
-  if (err instanceof NoCreditsError) return 'Закончились кредиты OpenRouter. Пополни баланс или напиши администратору.';
+  if (err instanceof NoCreditsError) {
+    // OpenRouter reserves credits for every running request, so parallel jobs can hit 402 with money left.
+    return /in-flight/i.test(err.message)
+      ? 'OpenRouter не хватило баланса на несколько запросов сразу. Подожди минуту и попробуй ещё раз.'
+      : 'Закончились кредиты OpenRouter. Пополни баланс или напиши администратору.';
+  }
   if (err instanceof Error && err.name === 'TimeoutError') return 'Не успел за 2 минуты. Попробуй ещё раз или сузь запрос.';
   console.error('[posts-bot]', err);
   return 'Не получилось, попробуй ещё раз.';
@@ -191,7 +196,8 @@ export async function runJob(job: Job): Promise<void> {
     });
     await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_cover_message_id: sent.message_id });
   } catch (err) {
-    await sendMessage(chatId, (job.kind === 'cover' ? 'Обложка: ' : '') + userMessage(err));
+    if (job.kind === 'cover') await sendMessage(chatId, 'Обложка: ' + userMessage(err), { reply_markup: coverKeyboard(job.postId) });
+    else await sendMessage(chatId, userMessage(err));
   }
 }
 
@@ -300,12 +306,14 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
   if (isGroup) {
     const addressed = addressedText(msg, botName(), botId());
     if (addressed === null) return;
-    text = addressed;
+    text = addressed.text;
     if (/^\/start\b/.test(text)) return; // /start@bot in a group is not a topic
     try {
       const replyTo = msg.reply_to_message?.message_id;
       const invite = replyTo ? await access.inviteStatus(chatId, replyTo) : null;
       if (invite) return await handleAccessReply(msg, text, invite);
+      // Without a mention only a reply to a post or cover is meant for the bot; replies to its other messages are people talking.
+      if (!addressed.mentioned && !(replyTo && (await service.postByTelegramMessage(chatId, replyTo)))) return;
       if (isAccessCommand(text)) return await handleAccessCommand(msg);
     } catch (err) {
       await sendMessage(chatId, userMessage(err));

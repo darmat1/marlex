@@ -226,8 +226,19 @@ describe('handleUpdate', () => {
   it('does not quote the bot own non-post messages', async () => {
     vi.mocked(access.memberByTelegram).mockResolvedValue(member);
     vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
-    await handleUpdate(groupMsg({ text: 'тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
+    await handleUpdate(
+      groupMsg({ text: '@marlextest_bot тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any,
+    );
     expect(queued()[0].job).toEqual({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+  });
+
+  it('ignores replies to the bot service messages in a group unless the bot is mentioned', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(access.inviteStatus).mockResolvedValue(null);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    await handleUpdate(groupMsg({ text: 'стой', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
+    expect(queued()).toEqual([]);
+    expect(telegram.sendMessage).not.toHaveBeenCalled();
   });
 
   it('adds the post cost under «Проверка»', async () => {
@@ -435,6 +446,19 @@ describe('runJob', () => {
     expect(telegram.sendHtml).toHaveBeenCalled();
     expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: 100, tg_post_message_id: 10 });
     expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+  });
+
+  it('offers a redraw when the cover fails and does not blame the balance for in-flight limits', async () => {
+    const { NoCreditsError } = await import('./openrouter.ts');
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.getOwnedPost).mockResolvedValue(post);
+    vi.mocked(service.makeCover).mockRejectedValue(
+      new NoCreditsError('This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.'),
+    );
+    await runJob({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+    const [, text, extra] = vi.mocked(telegram.sendMessage).mock.calls.at(-1)!;
+    expect(text).toMatch(/^Обложка: .*несколько запросов/);
+    expect(extra).toEqual({ reply_markup: { inline_keyboard: [[{ text: '🔄 Перерисовать', callback_data: `cov:${post.id}` }]] } });
   });
 
   it('explains a timeout', async () => {

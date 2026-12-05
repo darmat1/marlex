@@ -24,13 +24,13 @@ export function addressedText(
   msg: { text?: string; caption?: string; reply_to_message?: { from?: { id: number } } },
   botUsername: string,
   botId: number,
-): string | null {
+): { text: string; mentioned: boolean } | null {
   const raw = msg.text ?? msg.caption ?? '';
   // Usernames are ASCII, so \b and (?!\w) behave; the lookahead stops @bot from matching @bot2.
   const mention = new RegExp(`@${escapeRe(botUsername)}(?!\\w)`, 'gi');
   const mentioned = raw.search(mention) !== -1;
   if (!mentioned && msg.reply_to_message?.from?.id !== botId) return null;
-  return raw.replace(mention, ' ').replace(/\s+/g, ' ').trim();
+  return { text: raw.replace(mention, ' ').replace(/\s+/g, ' ').trim(), mentioned };
 }
 
 // No \b: in JS it only knows ASCII letters, and these words are Cyrillic.
