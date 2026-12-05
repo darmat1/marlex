@@ -90,7 +90,7 @@ type Button = { text: string; callback_data: string };
 const postKeyboard = (id: string) => ({
   inline_keyboard: [
     [
-      { text: '🔄 Обложка', callback_data: `cov:${id}` },
+      { text: '🎨 Обложка', callback_data: `cov:${id}` },
       { text: '📢 В канал', callback_data: `pub:${id}` },
     ],
   ],
@@ -154,20 +154,13 @@ async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise
   }
 }
 
+// The post goes out exactly as the channel will show it; buttons, «Проверка» and the cost sit in the next message.
+// Covers are drawn only from its button (~$0.15 each): drafts Ksyusha drops should not pay for one.
 async function deliverPost(chatId: number, post: service.Post) {
-  const sent = await sendLong(chatId, post.text, {
-    reply_markup: postKeyboard(post.id),
-    ...(post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {}),
-  });
+  const sent = await sendLong(chatId, post.text, post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {});
   await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
-  const info = checkMessage(post.check_text, await costFooter(post));
-  const infoSent = info ? await sendLong(chatId, info) : null;
-  if (!post.cover_path) {
-    // The cover job refreshes the cost in this message once the image is paid for.
-    await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id, ...(infoSent ? { costMessageId: infoSent.message_id } : {}) }).catch(
-      (err) => sendMessage(chatId, 'Обложка: ' + userMessage(err)),
-    );
-  }
+  const info = checkMessage(post.check_text, await costFooter(post)) || 'Пост готов.';
+  await sendLong(chatId, info, { reply_markup: postKeyboard(post.id) });
 }
 
 export async function runJob(job: Job): Promise<void> {
@@ -197,11 +190,11 @@ export async function runJob(job: Job): Promise<void> {
       try {
         await editMessageText(chatId, updated.tg_post_message_id, toTelegramHtml(updated.text), {
           parse_mode: 'HTML',
-          reply_markup: postKeyboard(post.id),
           link_preview_options: coverPreview(updated.cover_path!),
         });
         if (job.costMessageId) {
-          await editMessageText(chatId, job.costMessageId, toTelegramHtml(checkMessage(updated.check_text, cost)), { parse_mode: 'HTML' }).catch(
+          const info = checkMessage(updated.check_text, cost) || 'Пост готов.';
+          await editMessageText(chatId, job.costMessageId, toTelegramHtml(info), { parse_mode: 'HTML', reply_markup: postKeyboard(post.id) }).catch(
             (err) => console.error('[posts-bot] cost edit', err),
           );
         }
@@ -457,8 +450,10 @@ async function handleCallback(q: TgCallback): Promise<void> {
     }
     const base = { userId: author.user_id, chatId };
     if (action === 'cov') {
-      await answerCallbackQuery(q.id, 'Перерисовываю');
-      await queueJob({ ...base, kind: 'cover', postId: post.id });
+      await answerCallbackQuery(q.id, post.cover_path ? 'Перерисовываю' : 'Рисую обложку');
+      // The button sits under «Проверка» with the cost; old posts carry it on the post or cover message instead.
+      const fromInfo = q.message!.message_id !== post.tg_post_message_id && q.message!.message_id !== post.tg_cover_message_id;
+      await queueJob({ ...base, kind: 'cover', postId: post.id, ...(fromInfo ? { costMessageId: q.message!.message_id } : {}) });
       return;
     }
     if (action === 'pub') {

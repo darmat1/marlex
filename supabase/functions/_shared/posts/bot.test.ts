@@ -274,19 +274,18 @@ describe('handleUpdate', () => {
     );
     const costEdit = vi.mocked(telegram.editMessageText).mock.calls.find((c) => c[1] === 12)!;
     expect(costEdit[2]).toContain('💰 Всего за пост: $0,21');
+    expect(JSON.stringify(costEdit[3])).toContain(`cov:${post.id}`); // an edit without reply_markup drops the buttons
     expect(costEdit[2].match(/Проверка/g)).toHaveLength(1);
     expect(telegram.sendPhoto).not.toHaveBeenCalled();
   });
 
-  it('writes the «Проверка» heading once and passes the message with the cost to the cover job', async () => {
+  it('writes the «Проверка» heading once', async () => {
     vi.mocked(access.getMember).mockResolvedValue(member);
     vi.mocked(service.writePost).mockResolvedValue({ ...post, check_text: 'Проверка (не для публикации):\n- факт' });
     vi.mocked(service.postCost).mockResolvedValue({ usd: 0.06, unpriced: 0 });
-    vi.mocked(telegram.sendHtml).mockResolvedValueOnce({ message_id: 10 }).mockResolvedValueOnce({ message_id: 12 });
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     const check = vi.mocked(telegram.sendHtml).mock.calls[1][1];
     expect(check.match(/Проверка/g)).toHaveLength(1);
-    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id, costMessageId: 12 });
   });
 
   it('puts the running total on the cover caption', async () => {
@@ -475,14 +474,23 @@ describe('handleUpdate', () => {
 });
 
 describe('runJob', () => {
-  it('writes the post, sends it and queues the cover', async () => {
+  it('writes the post and leaves the paid cover to a button', async () => {
     vi.mocked(access.getMember).mockResolvedValue(member);
     vi.mocked(service.writePost).mockResolvedValue(post);
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     expect(service.writePost).toHaveBeenCalledWith(member, 'тема', 'telegram');
-    expect(telegram.sendHtml).toHaveBeenCalled();
     expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: 100, tg_post_message_id: 10 });
-    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+    expect(queued()).toEqual([]);
+    const [postCall, infoCall] = vi.mocked(telegram.sendHtml).mock.calls;
+    expect(postCall[2]).not.toHaveProperty('reply_markup'); // the post looks as it will in the channel
+    expect(JSON.stringify(infoCall[2].reply_markup)).toContain(`cov:${post.id}`);
+  });
+
+  it('draws the cover from the button and refreshes the cost in that message', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postForChat).mockResolvedValue({ ...post, tg_post_message_id: 19 });
+    await handleUpdate(callback(`cov:${post.id}`) as any);
+    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: -100, postId: post.id, costMessageId: 20 });
   });
 
   it('offers a redraw when the cover fails and does not blame the balance for in-flight limits', async () => {
