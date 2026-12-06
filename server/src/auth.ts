@@ -3,6 +3,8 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { db } from './db/index.js';
 import * as schema from './db/schema.js';
 import { telegramLogin } from './telegram-login.js';
+import { jwt } from 'better-auth/plugins';
+import { oauthProvider } from '@better-auth/oauth-provider';
 
 const getBaseUrl = () => {
   if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
@@ -28,23 +30,36 @@ export const trustedOrigins = [
   'app://marlex',
 ];
 
+// The MCP server is the only OAuth resource: tokens are JWTs with this audience (ADR-013).
+const MCP_RESOURCE_URL =
+  process.env.MCP_RESOURCE_URL || 'https://ogdgltqhizwznvpkjukj.supabase.co/functions/v1/posts-mcp';
+
 export const auth = betterAuth({
   baseURL: getBaseUrl(),
   secret: authSecret,
   database: drizzleAdapter(db, {
     provider: 'pg',
-    schema: {
-      user: schema.user,
-      session: schema.session,
-      account: schema.account,
-      verification: schema.verification,
-    },
+    schema,
   }),
+  disabledPaths: ['/token'],
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
   },
-  plugins: [telegramLogin()],
+  plugins: [
+    telegramLogin(),
+    // The jwt plugin's own /token would shadow OAuth tokens; disabled above, keys stay at /api/auth/jwks.
+    jwt({ disableSettingJwtHeader: true }),
+    oauthProvider({
+      loginPage: '/app',
+      consentPage: '/app/oauth/consent',
+      // Claude and ChatGPT register themselves (RFC 7591). A token still needs a member's sign-in and consent.
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      resources: [MCP_RESOURCE_URL],
+      enforcePerClientResources: false,
+    }),
+  ],
   trustedOrigins,
   // Cross-origin cookies (Electron app:// / Vercel-hosted PWA) need SameSite=None,
   // which requires Secure — only safe over the HTTPS production deployment, not local http dev.
