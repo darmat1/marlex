@@ -1,4 +1,4 @@
-import { coverRefsFor, type Member } from './access.ts';
+import { coverRefsFor, telegramIdOf, type Member } from './access.ts';
 import { COVERS, db, must } from './db.ts';
 import { env } from './env.ts';
 import {
@@ -16,7 +16,7 @@ import {
 import { image, respond, transcribe, type AiConfig, type Usage } from './openrouter.ts';
 import * as P from './prompts.ts';
 import { decryptSecret } from './secrets.ts';
-import { sendHtml, sendPhotoHtml, type TgFile } from './telegram.ts';
+import { isChatMember, sendHtml, sendPhotoHtml, type TgFile } from './telegram.ts';
 
 /** Error whose message is safe to show to the person (site or bot). */
 export class UserError extends Error {
@@ -270,13 +270,25 @@ export async function postByTelegramMessage(chatId: number, messageId: number): 
   return { post: row, kind: row.tg_post_message_id === messageId ? 'post' : 'cover' };
 }
 
-/** Posts a member's agent may see: her own and every shared one (delivered to a group). See ADR-013. */
+/** Posts a member's agent may see: her own, and shared ones from groups she is in now. See ADR-013. */
 // ponytail: loads all visible posts (hundreds at two members); the memory part moves search into SQL with pgvector.
 export async function visiblePosts(userId: string): Promise<Post[]> {
   if (!/^[\w-]+$/.test(userId)) return []; // the id goes into a PostgREST filter string
-  return must(
+  const rows: Post[] = must(
     await db.from('posts').select('*').or(`user_id.eq.${userId},shared_chat_id.not.is.null`).order('created_at', { ascending: false }).limit(2000),
   );
+  const groups = await groupsOf(userId, rows.filter((p) => p.user_id !== userId).map((p) => p.shared_chat_id!));
+  return rows.filter((p) => p.user_id === userId || groups.has(p.shared_chat_id!));
+}
+
+/** Which of these Telegram groups the member is in now; Telegram decides, so leaving a group hides its posts. */
+// ponytail: one getChatMember per group per call; cache per request if the number of groups grows.
+export async function groupsOf(userId: string, chatIds: number[]): Promise<Set<number>> {
+  const unique = [...new Set(chatIds)];
+  const telegramId = unique.length ? await telegramIdOf(userId) : null;
+  if (!telegramId) return new Set();
+  const inside = await Promise.all(unique.map((chat) => isChatMember(chat, telegramId)));
+  return new Set(unique.filter((_, i) => inside[i]));
 }
 
 /** A draft or a new version from a member's agent (MCP). Like an edit in the bot, a version keeps the author, cover and group. */

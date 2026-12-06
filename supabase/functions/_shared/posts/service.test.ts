@@ -17,7 +17,12 @@ vi.mock('./db.ts', () => ({
   COVERS: 'post-covers',
   REFS: 'post-cover-refs',
 }));
+vi.mock('./access.ts', () => ({ coverRefsFor: vi.fn(), telegramIdOf: vi.fn() }));
+vi.mock('./telegram.ts', () => ({ sendHtml: vi.fn(), sendPhotoHtml: vi.fn(), isChatMember: vi.fn() }));
 const { visiblePosts, saveAgentVersion } = await import('./service.ts');
+const { must } = await import('./db.ts');
+const { telegramIdOf } = await import('./access.ts');
+const { isChatMember } = await import('./telegram.ts');
 
 const parent = {
   id: 'p1', user_id: 'u1', parent_id: null, source: 'telegram', request: 'тема', text: 'Старый', check_text: 'старая проверка',
@@ -28,12 +33,35 @@ const inserted = () => calls.find((c) => c.method === 'insert')!.args[0];
 
 beforeEach(() => {
   calls.length = 0;
+  vi.clearAllMocks();
 });
 
 describe('visiblePosts', () => {
   it("asks only for the member's own posts and the shared ones", async () => {
     await visiblePosts('u1');
     expect(calls).toContainEqual({ method: 'or', args: ['user_id.eq.u1,shared_chat_id.not.is.null'] });
+  });
+  it('shows shared posts only from groups the member is in now', async () => {
+    const rows = [
+      { id: 'own', user_id: 'u1', shared_chat_id: -200 },
+      { id: 'team', user_id: 'u2', shared_chat_id: -100 },
+      { id: 'pair', user_id: 'u2', shared_chat_id: -200 },
+      { id: 'team2', user_id: 'u3', shared_chat_id: -100 },
+    ];
+    vi.mocked(must).mockReturnValueOnce(rows);
+    vi.mocked(telegramIdOf).mockResolvedValue(42);
+    vi.mocked(isChatMember).mockImplementation(async (chat) => chat === -100);
+    expect((await visiblePosts('u1')).map((p) => p.id)).toEqual(['own', 'team', 'team2']);
+    expect(isChatMember).toHaveBeenCalledTimes(2); // once per group
+  });
+  it('without a linked Telegram shows only her own posts', async () => {
+    vi.mocked(must).mockReturnValueOnce([
+      { id: 'own', user_id: 'u1', shared_chat_id: null },
+      { id: 'team', user_id: 'u2', shared_chat_id: -100 },
+    ]);
+    vi.mocked(telegramIdOf).mockResolvedValue(null);
+    expect((await visiblePosts('u1')).map((p) => p.id)).toEqual(['own']);
+    expect(isChatMember).not.toHaveBeenCalled();
   });
   it('refuses an id that could change the filter', async () => {
     expect(await visiblePosts('u1,user_id.neq.x')).toEqual([]);

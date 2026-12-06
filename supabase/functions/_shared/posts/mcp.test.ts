@@ -138,6 +138,13 @@ describe('share_post', () => {
     expect(bot.deliverPost).toHaveBeenCalledWith(-100, v2);
     expect(service.shareChain).toHaveBeenCalledWith(['p1', 'p2'], -100);
   });
+  it('sends a post that lives in another group back to that group', async () => {
+    const pair = post({ id: 'p4', shared_chat_id: -200, tg_chat_id: -200, created_at: '2026-12-05T13:00:00+00:00' });
+    vi.mocked(service.visiblePosts).mockResolvedValue([pair]);
+    await mcp.sharePost(caller, { post_id: 'p4', to: 'group' });
+    expect(bot.deliverPost).toHaveBeenCalledWith(-200, pair);
+    expect(service.shareChain).toHaveBeenCalledWith(['p4'], -200);
+  });
 });
 
 describe('publish_post', () => {

@@ -155,11 +155,12 @@ export async function sharePost(c: Caller, a: { post_id: string; to: 'preview' |
     await deliverPost(chatId, post, !post.tg_chat_id || post.tg_chat_id === chatId);
     return text('Отправил превью тебе в личку с ботом.');
   }
-  const group = Number(env('POSTS_TEAM_CHAT_ID'));
+  // A post that lives in a group goes back there; a new draft goes to the team group.
+  const group = post.shared_chat_id ?? Number(env('POSTS_TEAM_CHAT_ID'));
   if (!group) throw new service.UserError('Общая группа не настроена, напиши администратору');
   await deliverPost(group, post);
   await service.shareChain(chain.map((p) => p.id), group);
-  return text('Отправил пост в общую группу, теперь он общий.');
+  return text(post.shared_chat_id ? 'Отправил пост в его группу.' : 'Отправил пост в общую группу, теперь он общий.');
 }
 
 export async function publishPost(c: Caller, a: { post_id: string; confirm: true }): Promise<ToolResult> {

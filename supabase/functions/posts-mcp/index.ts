@@ -25,7 +25,7 @@ function server(c: Caller): McpServer {
     {
       title: 'Find posts',
       description:
-        'Searches the posts the member can see (her own and the shared ones) by words in the text or the request, across all versions, and returns the latest version of each. Use it whenever the member mentions a post written earlier, e.g. "the post about Microsoft".',
+        'Searches the posts the member can see (her own and those shared in her Telegram groups) by words in the text or the request, across all versions, and returns the latest version of each. Use it whenever the member mentions a post written earlier, e.g. "the post about Microsoft".',
       inputSchema: z.object({
         query: z.string().max(200).optional().describe('Words to look for; omit to list the latest posts'),
         status: z.enum(['draft', 'published', 'all']).optional(),
@@ -86,7 +86,7 @@ function server(c: Caller): McpServer {
     {
       title: 'Send to Telegram',
       description:
-        'Sends the post through the Telegram bot. to="preview": to the member\'s own chat with the bot, exactly as the channel will show it. to="group": to the team group, which makes the post visible to all members. Only on the member\'s request.',
+        'Sends the post through the Telegram bot. to="preview": to the member\'s own chat with the bot, exactly as the channel will show it. to="group": to the group the post belongs to (a new draft goes to the team group), which makes it visible to the members of that group. Only on the member\'s request.',
       inputSchema: z.object({ post_id: postId, to: z.enum(['preview', 'group']) }),
       annotations: { openWorldHint: true },
     },
