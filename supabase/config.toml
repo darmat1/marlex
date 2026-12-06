@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.posts-bot]
 verify_jwt = false
+
+[functions.posts-mcp]
+verify_jwt = false
