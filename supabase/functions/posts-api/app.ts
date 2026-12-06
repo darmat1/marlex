@@ -203,11 +203,6 @@ app.post('/posts/:id/cover', requireMember, async (c) => {
   return c.json(service.toDto(await service.makeCover(member(c), post, note)));
 });
 
-app.post('/posts/:id/factcheck', requireMember, async (c) => {
-  const post = await owned(c);
-  return c.json({ factcheck: await service.factcheck(member(c), post) });
-});
-
 app.post('/posts/:id/publish', requireMember, async (c) => {
   const post = await owned(c);
   return c.json(await service.publish(member(c), post));

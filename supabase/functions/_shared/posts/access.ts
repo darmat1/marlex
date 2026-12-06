@@ -60,6 +60,12 @@ export async function memberByTelegram(telegramId: number): Promise<Member | nul
   return u ? getMember(u.id) : null;
 }
 
+/** The member's own chat with the bot (her Telegram id), or null when Telegram is not linked. */
+export async function telegramIdOf(userId: string): Promise<number | null> {
+  const row = must(await db.from('user').select('telegram_id').eq('id', userId).maybeSingle());
+  return row?.telegram_id ?? null;
+}
+
 export async function telegramLinked(userId: string): Promise<boolean> {
   const u = must(await db.from('user').select('telegram_id').eq('id', userId).maybeSingle());
   return u?.telegram_id != null;

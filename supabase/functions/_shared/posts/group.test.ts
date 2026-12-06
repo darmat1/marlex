@@ -7,16 +7,16 @@ const BOT_ID = 777;
 
 describe('addressedText', () => {
   it('ignores group chatter', () => expect(addressedText({ text: 'привет всем' }, BOT, BOT_ID)).toBeNull());
-  it('strips the mention, any case', () => expect(addressedText({ text: '@MarlexTest_Bot  тема про ИИ' }, BOT, BOT_ID)).toBe('тема про ИИ'));
-  it('reads captions', () => expect(addressedText({ caption: 'вот @marlextest_bot' }, BOT, BOT_ID)).toBe('вот'));
+  it('strips the mention, any case', () => expect(addressedText({ text: '@MarlexTest_Bot  тема про ИИ' }, BOT, BOT_ID)).toEqual({ text: 'тема про ИИ', mentioned: true }));
+  it('reads captions', () => expect(addressedText({ caption: 'вот @marlextest_bot' }, BOT, BOT_ID)).toEqual({ text: 'вот', mentioned: true }));
   it('accepts replies to the bot without mention', () =>
-    expect(addressedText({ text: 'короче', reply_to_message: { from: { id: BOT_ID } } }, BOT, BOT_ID)).toBe('короче'));
+    expect(addressedText({ text: 'короче', reply_to_message: { from: { id: BOT_ID } } }, BOT, BOT_ID)).toEqual({ text: 'короче', mentioned: false }));
   it('voice reply to the bot gives empty text, not null', () =>
-    expect(addressedText({ reply_to_message: { from: { id: BOT_ID } } }, BOT, BOT_ID)).toBe(''));
+    expect(addressedText({ reply_to_message: { from: { id: BOT_ID } } }, BOT, BOT_ID)).toEqual({ text: '', mentioned: false }));
   it('a reply to someone else is not addressed', () =>
     expect(addressedText({ text: 'да', reply_to_message: { from: { id: 5 } } }, BOT, BOT_ID)).toBeNull());
   it('does not match a longer username', () => expect(addressedText({ text: '@marlextest_bot2 тема' }, BOT, BOT_ID)).toBeNull());
-  it('keeps commands addressed to the bot', () => expect(addressedText({ text: '/темы@marlextest_bot' }, BOT, BOT_ID)).toBe('/темы'));
+  it('keeps commands addressed to the bot', () => expect(addressedText({ text: '/темы@marlextest_bot' }, BOT, BOT_ID)).toEqual({ text: '/темы', mentioned: true }));
 });
 
 describe('commands', () => {

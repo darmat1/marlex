@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
+import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import { auth, trustedOrigins } from './auth.js';
 import { db } from './db/index.js';
 import { projects, clientProfiles } from './db/schema.js';
@@ -19,6 +20,14 @@ app.use(
     credentials: true,
   })
 );
+
+// OAuth discovery for the members' agents (MCP, ADR-013). Registered before the /api/auth/** catch-all,
+// which answers 404 for these server-only endpoints.
+const authServerMetadata = oauthProviderAuthServerMetadata(auth);
+const openIdMetadata = oauthProviderOpenIdConfigMetadata(auth);
+app.get('/.well-known/oauth-authorization-server/api/auth', (c) => authServerMetadata(c.req.raw));
+app.get('/.well-known/openid-configuration/api/auth', (c) => openIdMetadata(c.req.raw));
+app.get('/api/auth/.well-known/openid-configuration', (c) => openIdMetadata(c.req.raw));
 
 // Better Auth handler
 app.on(['POST', 'GET'], '/api/auth/**', (c) => {

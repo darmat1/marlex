@@ -1,4 +1,5 @@
 import { createAuthClient } from 'better-auth/react';
+import { oauthProviderClient } from '@better-auth/oauth-provider/client';
 
 // Robust URL sanitizer to prevent BetterAuthError when user writes URL without https://
 const sanitizeBaseUrl = (rawUrl?: string): string => {
@@ -23,6 +24,8 @@ const baseUrl = sanitizeBaseUrl((import.meta as any).env?.VITE_API_URL);
 
 export const authClient = createAuthClient({
   baseURL: baseUrl,
+  // Sends the signed OAuth query with sign-in and consent, so an agent's sign-in goes on to its consent (ADR-013).
+  plugins: [oauthProviderClient()],
 });
 
 export const { signIn, signUp, signOut, useSession, getSession } = authClient;

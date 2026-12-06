@@ -47,6 +47,13 @@ export function splitPost(raw: string): { text: string; check: string | null } {
   return { text: raw.trim(), check: null };
 }
 
+/** «Проверка» as one chat message: our bold heading (the model's own heading line is dropped) and the cost. */
+export function checkMessage(check: string | null, cost: string): string {
+  const body = (check ?? '').replace(CHECK_LINE, '').trim();
+  return [body && `**Проверка (не для публикации)**\n${body}`, cost].filter(Boolean).join('\n\n');
+}
+const CHECK_LINE = /^\s*[*_#\s]*Проверка[^:\n]*:?[*_]*[ \t]*\n?/i;
+
 export function normalizePost(raw: string): { text: string; check: string | null } {
   const { text, check } = splitPost(raw);
   return {

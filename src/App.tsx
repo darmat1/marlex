@@ -4,6 +4,7 @@ import { StudioLayout } from './components/studio/StudioLayout';
 import { MultiChannelTabs } from './components/channels/MultiChannelTabs';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { OAuthConsent } from './components/auth/OAuthConsent';
 import { LandingPage } from './components/landing/LandingPage';
 import { UpdateBanner } from './components/updater/UpdateBanner';
 import { useSession } from './lib/auth-client';
@@ -99,6 +100,9 @@ export function App() {
       />
     );
   }
+
+  // OAuth consent for a member's agent (MCP, ADR-013): better-auth sends the browser here after sign-in.
+  if (window.location.pathname.startsWith('/app/oauth/consent')) return <OAuthConsent />;
 
   // 3. Fully Authenticated Workspace
   return (

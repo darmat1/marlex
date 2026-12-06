@@ -148,7 +148,7 @@ export function image(
         prompt,
         n: 1,
         aspect_ratio: '4:5',
-        resolution: '2K',
+        resolution: '1K', // Telegram shows covers at ~1280 px; 2K files reach 5 MB, too heavy for link previews and Free storage
         ...(references.length ? { input_references: references.map((url) => ({ type: 'image_url', image_url: { url } })) } : {}),
       },
       timeoutMs,

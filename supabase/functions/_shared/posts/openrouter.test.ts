@@ -95,7 +95,7 @@ describe('image', () => {
     expect(Buffer.from(res.data).toString()).toBe('png');
     expect(res.mediaType).toBe('image/png');
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body).toMatchObject({ model: 'img1', aspect_ratio: '4:5', resolution: '2K', n: 1 });
+    expect(body).toMatchObject({ model: 'img1', aspect_ratio: '4:5', resolution: '1K', n: 1 });
     expect(body.input_references).toEqual([{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAA' } }]);
   });
 });

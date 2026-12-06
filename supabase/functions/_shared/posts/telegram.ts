@@ -79,8 +79,19 @@ export async function sendPhotoHtml(chatId: number | string, file: TgFile, capti
   }
 }
 
-export const editMessageText = (chatId: number, messageId: number, text: string) =>
-  tg('editMessageText', { chat_id: chatId, message_id: messageId, text });
+export const editMessageText = (chatId: number, messageId: number, text: string, extra: Record<string, unknown> = {}) =>
+  tg('editMessageText', { chat_id: chatId, message_id: messageId, text, ...extra });
+
+/** Whether a Telegram user is in the group now. Any error (bot removed, chat gone) reads as "no": shared posts fail closed. */
+export async function isChatMember(chatId: number, userId: number): Promise<boolean> {
+  try {
+    const m = await tg<{ status: string; is_member?: boolean }>('getChatMember', { chat_id: chatId, user_id: userId });
+    return ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && !!m.is_member);
+  } catch (err) {
+    console.error('[posts] getChatMember', chatId, err);
+    return false;
+  }
+}
 
 export const answerCallbackQuery = (id: string, text?: string) =>
   tg('answerCallbackQuery', { callback_query_id: id, ...(text ? { text } : {}) });

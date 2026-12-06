@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { sendHtml, tg } from './telegram.ts';
+import { isChatMember, sendHtml, tg } from './telegram.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -42,5 +42,25 @@ describe('sendHtml', () => {
     const second = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(second.text).toBe('A & B');
     expect(second.parse_mode).toBeUndefined();
+  });
+});
+
+describe('isChatMember', () => {
+  it('is true only for someone in the group now, and false when Telegram cannot tell', async () => {
+    vi.stubGlobal('Deno', { env: { get: () => 'T' } });
+    const answers = [
+      json({ ok: true, result: { status: 'member' } }),
+      json({ ok: true, result: { status: 'creator' } }),
+      json({ ok: true, result: { status: 'restricted', is_member: true } }),
+      json({ ok: true, result: { status: 'left' } }),
+      json({ ok: true, result: { status: 'restricted', is_member: false } }),
+      json({ ok: false, description: 'Bad Request: chat not found' }, 400),
+    ];
+    const fetchMock = vi.fn(async () => answers.shift()!);
+    vi.stubGlobal('fetch', fetchMock);
+    const results = [];
+    for (let i = 0; i < 6; i++) results.push(await isChatMember(-100, 42));
+    expect(results).toEqual([true, true, true, false, false, false]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ chat_id: -100, user_id: 42 });
   });
 });

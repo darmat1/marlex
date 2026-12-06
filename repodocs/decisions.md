@@ -136,3 +136,14 @@
 - Decision: (A). Сессии выдаются плагином better-auth на Vercel (`POST /api/auth/telegram/start` и `/poll`), а бот в Supabase подтверждает запрос в таблице `telegram_login_requests`; `telegram_id` перенесён из `post_members` на `user`. Telegram Login Widget отклонён: требует `/setdomain`, всплывающего подтверждения по номеру телефона и не решает групповой сценарий.
 - Governs: [[architecture]], [[security]], [[data_model]]
 - Consequences: новые переменные `TELEGRAM_BOT_USERNAME` (Vercel) и `SITE_URL` (Supabase); таблицы `telegram_login_requests` и `telegram_invites` с RLS без политик; `user.telegram_id` как единый источник привязки Telegram (см. [[data_model]], [[security]]).
+
+<a id="ADR-013"></a>
+## ADR-013: MCP-сервер для агентов участниц и OAuth-провайдер на better-auth
+- Date: 2026-12-05 · Status: accepted · Level: specialist · Accepted by: user
+- Supersedes: none (дополняет ADR-011 и ADR-012)
+- Sources: docs/superpowers/specs/2026-12-05-posts-mcp-design.md
+- Context: текст и фактчек через OpenRouter дорогие (фактчек $0,34). Участницы работают со своими агентами (Claude, ChatGPT) по подписке, и агенту нужен доступ к постам, обложкам и публикации от имени хозяйки. Спецификация MCP требует OAuth 2.1.
+- Options: (A) MCP на Supabase Edge Functions и OAuth Provider better-auth на Vercel (JWT с аудиторией MCP, динамическая регистрация клиентов); (B) статический токен на участницу; (C) MCP на Vercel рядом с better-auth.
+- Decision: (A). Пользователи, сессии и вход через Telegram уже в better-auth. Агенты регистрируются сами, токен проверяется в Supabase по JWKS без обращения к Vercel, а логика постов, ключи OpenRouter и бот остаются в `_shared/posts`. (B) отклонён: Claude и ChatGPT подключают свои MCP только через OAuth. (C) отклонён: пришлось бы дублировать логику постов на Vercel.
+- Governs: [[architecture]], [[security]], [[data_model]]
+- Consequences: better-auth 1.7.29 с плагинами `oauthProvider` и `jwt`; таблицы этих плагинов с RLS без политик; `posts.shared_chat_id` и `posts.source = 'agent'`; публичные пути `/.well-known/oauth-authorization-server/api/auth` и `/.well-known/openid-configuration/api/auth` на Vercel; страница согласия `/app/oauth/consent`; секреты Supabase `POSTS_TEAM_CHAT_ID`, `MCP_RESOURCE_URL`, `AUTH_ISSUER`.

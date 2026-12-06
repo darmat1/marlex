@@ -1,6 +1,6 @@
 import * as access from './access.ts';
 import { background, env, requireEnv } from './env.ts';
-import { chunks, costLine, toTelegramHtml, usd } from './format.ts';
+import { checkMessage, chunks, costLine, toTelegramHtml, usd } from './format.ts';
 import { addressedText, botIdFromToken, displayName, isAccessCommand, isTopicsCommand, parseAccessReply, withQuotedMaterial } from './group.ts';
 import { NoCreditsError } from './openrouter.ts';
 import { sameSecret } from './secrets.ts';
@@ -54,8 +54,7 @@ export type Job = { userId: string; chatId: number } & (
   | { kind: 'topic_post'; topicsText: string; n: number }
   | { kind: 'topics' }
   | { kind: 'edit'; postId: string; instruction: string }
-  | { kind: 'factcheck'; postId: string }
-  | { kind: 'cover'; postId: string; instruction?: string }
+  | { kind: 'cover'; postId: string; instruction?: string; costMessageId?: number }
 );
 
 const AUDIO_FORMATS: Record<string, string> = {
@@ -76,7 +75,12 @@ const LOGIN_CODE = /^[0-9a-f]{20}$/;
 
 export function userMessage(err: unknown): string {
   if (err instanceof service.UserError) return err.message;
-  if (err instanceof NoCreditsError) return 'Закончились кредиты OpenRouter. Пополни баланс или напиши администратору.';
+  if (err instanceof NoCreditsError) {
+    // OpenRouter reserves credits for every running request, so parallel jobs can hit 402 with money left.
+    return /in-flight/i.test(err.message)
+      ? 'OpenRouter не хватило баланса на несколько запросов сразу. Подожди минуту и попробуй ещё раз.'
+      : 'Закончились кредиты OpenRouter. Пополни баланс или напиши администратору.';
+  }
   if (err instanceof Error && err.name === 'TimeoutError') return 'Не успел за 2 минуты. Попробуй ещё раз или сузь запрос.';
   console.error('[posts-bot]', err);
   return 'Не получилось, попробуй ещё раз.';
@@ -84,8 +88,15 @@ export function userMessage(err: unknown): string {
 
 type Button = { text: string; callback_data: string };
 const postKeyboard = (id: string) => ({
-  inline_keyboard: [[{ text: '🔎 Фактчек', callback_data: `fc:${id}` }, { text: '📢 В канал', callback_data: `pub:${id}` }]],
+  inline_keyboard: [
+    [
+      { text: '🎨 Обложка', callback_data: `cov:${id}` },
+      { text: '📢 В канал', callback_data: `pub:${id}` },
+    ],
+  ],
 });
+/** The cover as a large preview above the post text: one message, like the channel post (see publish). */
+const coverPreview = (path: string) => ({ url: service.coverUrl(path), prefer_large_media: true, show_above_text: true });
 const coverKeyboard = (id: string) => ({ inline_keyboard: [[{ text: '🔄 Перерисовать', callback_data: `cov:${id}` }]] });
 const topicsKeyboard = (ns: number[]) => ({
   inline_keyboard: ns.reduce<Button[][]>((rows, n, i) => {
@@ -143,17 +154,31 @@ async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise
   }
 }
 
-async function deliverPost(chatId: number, post: service.Post) {
-  const sent = await sendLong(chatId, post.text, { reply_markup: postKeyboard(post.id) });
-  await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
-  const cost = await costFooter(post);
-  if (post.check_text) await sendLong(chatId, `**Проверка (не для публикации)**\n${post.check_text}${cost ? `\n\n${cost}` : ''}`);
-  else if (cost) await sendMessage(chatId, cost);
-  if (!post.cover_path) {
-    await queueJob({ kind: 'cover', userId: post.user_id, chatId, postId: post.id }).catch((err) =>
-      sendMessage(chatId, 'Обложка: ' + userMessage(err)),
-    );
+// The post goes out exactly as the channel will show it; buttons, «Проверка» and the cost sit in the next message.
+// Covers are drawn only from its button (~$0.15 each): drafts Ksyusha drops should not pay for one.
+// bind = false: a preview only; replies and the cover stay with the chat the post lives in.
+export async function deliverPost(chatId: number, post: service.Post, bind = true) {
+  const sent = await sendLong(chatId, post.text, post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {});
+  // A post delivered to a group is shared: every member and her agent see it (ADR-013).
+  if (bind) {
+    await service.setTelegramMessages(post.id, {
+      tg_chat_id: chatId,
+      tg_post_message_id: sent.message_id,
+      ...(chatId < 0 ? { shared_chat_id: chatId } : {}),
+    });
   }
+  const info = checkMessage(post.check_text, await costFooter(post)) || 'Пост готов.';
+  await sendLong(chatId, info, { reply_markup: postKeyboard(post.id) });
+}
+
+/** Puts the post's cover into the Telegram message the bot delivered, if there is one (MCP make_cover). */
+export async function showCoverInTelegram(post: service.Post): Promise<boolean> {
+  if (!post.tg_chat_id || !post.tg_post_message_id || !post.cover_path) return false;
+  await editMessageText(post.tg_chat_id, post.tg_post_message_id, toTelegramHtml(post.text), {
+    parse_mode: 'HTML',
+    link_preview_options: coverPreview(post.cover_path),
+  });
+  return true;
 }
 
 export async function runJob(job: Job): Promise<void> {
@@ -177,21 +202,33 @@ export async function runJob(job: Job): Promise<void> {
     const post = await service.getOwnedPost(m.user_id, job.postId);
     if (!post) return;
     if (job.kind === 'edit') return await deliverPost(chatId, await service.editPost(m, post, job.instruction, 'telegram'));
-    if (job.kind === 'factcheck') {
-      const report = await service.factcheck(m, post);
-      const cost = await costFooter(post);
-      await sendLong(chatId, cost ? `${report}\n\n${cost}` : report);
-      return;
-    }
     const updated = await service.makeCover(m, post, job.instruction);
-    const caption = await costFooter(post);
+    const cost = await costFooter(post);
+    if (updated.tg_chat_id === chatId && updated.tg_post_message_id) {
+      try {
+        await editMessageText(chatId, updated.tg_post_message_id, toTelegramHtml(updated.text), {
+          parse_mode: 'HTML',
+          link_preview_options: coverPreview(updated.cover_path!),
+        });
+        if (job.costMessageId) {
+          const info = checkMessage(updated.check_text, cost) || 'Пост готов.';
+          await editMessageText(chatId, job.costMessageId, toTelegramHtml(info), { parse_mode: 'HTML', reply_markup: postKeyboard(post.id) }).catch(
+            (err) => console.error('[posts-bot] cost edit', err),
+          );
+        }
+        return;
+      } catch (err) {
+        console.error('[posts-bot] cover into post', err); // fall through: send the cover on its own
+      }
+    }
     const sent = await sendPhoto(chatId, await service.coverFile(updated.cover_path!), {
       reply_markup: JSON.stringify(coverKeyboard(post.id)),
-      ...(caption ? { caption } : {}),
+      ...(cost ? { caption: cost } : {}),
     });
     await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_cover_message_id: sent.message_id });
   } catch (err) {
-    await sendMessage(chatId, (job.kind === 'cover' ? 'Обложка: ' : '') + userMessage(err));
+    if (job.kind === 'cover') await sendMessage(chatId, 'Обложка: ' + userMessage(err), { reply_markup: coverKeyboard(job.postId) });
+    else await sendMessage(chatId, userMessage(err));
   }
 }
 
@@ -300,12 +337,14 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
   if (isGroup) {
     const addressed = addressedText(msg, botName(), botId());
     if (addressed === null) return;
-    text = addressed;
+    text = addressed.text;
     if (/^\/start\b/.test(text)) return; // /start@bot in a group is not a topic
     try {
       const replyTo = msg.reply_to_message?.message_id;
       const invite = replyTo ? await access.inviteStatus(chatId, replyTo) : null;
       if (invite) return await handleAccessReply(msg, text, invite);
+      // Without a mention only a reply to a post or cover is meant for the bot; replies to its other messages are people talking.
+      if (!addressed.mentioned && !(replyTo && (await service.postByTelegramMessage(chatId, replyTo)))) return;
       if (isAccessCommand(text)) return await handleAccessCommand(msg);
     } catch (err) {
       await sendMessage(chatId, userMessage(err));
@@ -401,6 +440,11 @@ async function handleCallback(q: TgCallback): Promise<void> {
   }
   const requesterBase = { userId: m.user_id, chatId };
   try {
+    if (action === 'fc') {
+      // Factcheck runs only in the member's own agent over MCP (their subscription): via OpenRouter it cost more than the post.
+      await answerCallbackQuery(q.id, 'Фактчек теперь делает твой агент через MCP, по подписке.');
+      return;
+    }
     if (action === 't') {
       await answerCallbackQuery(q.id);
       await sendMessage(chatId, 'Пишу пост, это до 2 минут…');
@@ -423,14 +467,11 @@ async function handleCallback(q: TgCallback): Promise<void> {
       throw new service.UserError('Автор поста больше не участник.');
     }
     const base = { userId: author.user_id, chatId };
-    if (action === 'fc') {
-      await answerCallbackQuery(q.id, 'Проверяю, это до 2 минут');
-      await queueJob({ ...base, kind: 'factcheck', postId: post.id });
-      return;
-    }
     if (action === 'cov') {
-      await answerCallbackQuery(q.id, 'Перерисовываю');
-      await queueJob({ ...base, kind: 'cover', postId: post.id });
+      await answerCallbackQuery(q.id, post.cover_path ? 'Перерисовываю' : 'Рисую обложку');
+      // The button sits under «Проверка» with the cost; old posts carry it on the post or cover message instead.
+      const fromInfo = q.message!.message_id !== post.tg_post_message_id && q.message!.message_id !== post.tg_cover_message_id;
+      await queueJob({ ...base, kind: 'cover', postId: post.id, ...(fromInfo ? { costMessageId: q.message!.message_id } : {}) });
       return;
     }
     if (action === 'pub') {

@@ -189,10 +189,14 @@ export const factcheckRequest = (text: string, check: string | null, coverBrief:
   (check ? `\n\nThe author's «Проверка» block:\n${check}` : '') +
   (coverBrief ? `\n\nCover brief (quoted lettering goes onto the image):\n${coverBrief}` : '');
 
-export const coverRequest = (text: string, previousPrompt: string | null, instruction?: string) =>
+export const coverRequest = (text: string, previousPrompt: string | null, instruction?: string, examples = 0) =>
   `Post:\n${text}` +
   (instruction && previousPrompt
     ? `\n\nPrevious cover prompt:\n${previousPrompt}\n\nMaria's change: ${instruction}`
     : instruction
       ? `\n\nMaria's wish: ${instruction}`
-      : '');
+      : '') +
+  // Without this the prompt names its own palette and the image model follows the text, not the examples.
+  (examples
+    ? `\n\n${examples} example covers are attached to the image model. The style comes only from them: start the prompt with «Match the visual style of the attached reference images: composition, texture, typefaces and colours.» Do not name a palette, colours or a style yourself; describe only the scene and the lettering.`
+    : '');

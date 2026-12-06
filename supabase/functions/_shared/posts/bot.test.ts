@@ -29,6 +29,7 @@ vi.mock('./service.ts', () => {
     publish: vi.fn(),
     makeCover: vi.fn(),
     coverFile: vi.fn(),
+    coverUrl: vi.fn((path: string) => `https://cdn/${path}`),
     transcribeVoice: vi.fn(),
     getOwnedPost: vi.fn(),
     postForChat: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock('./telegram.ts', () => ({
   sendPhoto: vi.fn().mockResolvedValue({ message_id: 11 }),
   sendChatAction: vi.fn(),
   answerCallbackQuery: vi.fn(),
-  editMessageText: vi.fn(),
+  editMessageText: vi.fn().mockResolvedValue({}),
   downloadFile: vi.fn(),
 }));
 
@@ -60,7 +61,7 @@ vi.stubGlobal('EdgeRuntime', { waitUntil });
 const access = await import('./access.ts');
 const service = await import('./service.ts');
 const telegram = await import('./telegram.ts');
-const { handleBotRequest, handleUpdate, runJob } = await import('./bot.ts');
+const { deliverPost, handleBotRequest, handleUpdate, runJob, showCoverInTelegram } = await import('./bot.ts');
 
 const JOB_URL = 'https://ref.supabase.co/functions/v1/posts-bot/job';
 const BOT_ID = 777;
@@ -226,8 +227,19 @@ describe('handleUpdate', () => {
   it('does not quote the bot own non-post messages', async () => {
     vi.mocked(access.memberByTelegram).mockResolvedValue(member);
     vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
-    await handleUpdate(groupMsg({ text: 'тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
+    await handleUpdate(
+      groupMsg({ text: '@marlextest_bot тема', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any,
+    );
     expect(queued()[0].job).toEqual({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+  });
+
+  it('ignores replies to the bot service messages in a group unless the bot is mentioned', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(access.inviteStatus).mockResolvedValue(null);
+    vi.mocked(service.postByTelegramMessage).mockResolvedValue(null);
+    await handleUpdate(groupMsg({ text: 'стой', reply_to_message: { message_id: 9, from: { id: BOT_ID }, text: 'Пишу пост, это до 2 минут…' } }) as any);
+    expect(queued()).toEqual([]);
+    expect(telegram.sendMessage).not.toHaveBeenCalled();
   });
 
   it('adds the post cost under «Проверка»', async () => {
@@ -237,6 +249,43 @@ describe('handleUpdate', () => {
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     const texts = vi.mocked(telegram.sendHtml).mock.calls.map((c) => c[1]);
     expect(texts.some((t) => t.includes('Проверка') && t.includes('💰 Всего за пост: $0,31'))).toBe(true);
+  });
+
+  it('puts the cover into the post message and updates the cost under «Проверка»', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.getOwnedPost).mockResolvedValue(post);
+    vi.mocked(service.makeCover).mockResolvedValue({
+      ...post,
+      check_text: 'Проверка (не для публикации):\n- факт',
+      cover_path: 'c.png',
+      tg_chat_id: 100,
+      tg_post_message_id: 10,
+    });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.21, unpriced: 0 });
+    await runJob({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id, costMessageId: 12 });
+    expect(telegram.editMessageText).toHaveBeenCalledWith(
+      100,
+      10,
+      expect.stringContaining('Пост'),
+      expect.objectContaining({
+        parse_mode: 'HTML',
+        link_preview_options: { url: 'https://cdn/c.png', prefer_large_media: true, show_above_text: true },
+      }),
+    );
+    const costEdit = vi.mocked(telegram.editMessageText).mock.calls.find((c) => c[1] === 12)!;
+    expect(costEdit[2]).toContain('💰 Всего за пост: $0,21');
+    expect(JSON.stringify(costEdit[3])).toContain(`cov:${post.id}`); // an edit without reply_markup drops the buttons
+    expect(costEdit[2].match(/Проверка/g)).toHaveLength(1);
+    expect(telegram.sendPhoto).not.toHaveBeenCalled();
+  });
+
+  it('writes the «Проверка» heading once', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue({ ...post, check_text: 'Проверка (не для публикации):\n- факт' });
+    vi.mocked(service.postCost).mockResolvedValue({ usd: 0.06, unpriced: 0 });
+    await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
+    const check = vi.mocked(telegram.sendHtml).mock.calls[1][1];
+    expect(check.match(/Проверка/g)).toHaveLength(1);
   });
 
   it('puts the running total on the cover caption', async () => {
@@ -329,13 +378,11 @@ describe('handleUpdate', () => {
     expect(access.grantFromTelegram).not.toHaveBeenCalled();
   });
 
-  it('queues factcheck under the post author in a group callback', async () => {
+  it('no longer runs a paid factcheck from old buttons', async () => {
     vi.mocked(access.memberByTelegram).mockResolvedValue(member);
-    vi.mocked(service.postForChat).mockResolvedValue({ ...post, user_id: 'u2' });
-    vi.mocked(access.getMember).mockResolvedValue(authorMember);
     await handleUpdate(callback(`fc:${post.id}`) as any);
-    expect(service.postForChat).toHaveBeenCalledWith('u1', post.id, -100);
-    expect(queued()[0].job).toEqual({ kind: 'factcheck', userId: 'u2', chatId: -100, postId: post.id });
+    expect(queued()).toEqual([]);
+    expect(vi.mocked(telegram.answerCallbackQuery).mock.calls[0][1]).toContain('MCP');
   });
 
   it('publishes to the post author channel on group ok callback', async () => {
@@ -427,14 +474,36 @@ describe('handleUpdate', () => {
 });
 
 describe('runJob', () => {
-  it('writes the post, sends it and queues the cover', async () => {
+  it('writes the post and leaves the paid cover to a button', async () => {
     vi.mocked(access.getMember).mockResolvedValue(member);
     vi.mocked(service.writePost).mockResolvedValue(post);
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     expect(service.writePost).toHaveBeenCalledWith(member, 'тема', 'telegram');
-    expect(telegram.sendHtml).toHaveBeenCalled();
     expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: 100, tg_post_message_id: 10 });
-    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+    expect(queued()).toEqual([]);
+    const [postCall, infoCall] = vi.mocked(telegram.sendHtml).mock.calls;
+    expect(postCall[2]).not.toHaveProperty('reply_markup'); // the post looks as it will in the channel
+    expect(JSON.stringify(infoCall[2].reply_markup)).toContain(`cov:${post.id}`);
+  });
+
+  it('draws the cover from the button and refreshes the cost in that message', async () => {
+    vi.mocked(access.memberByTelegram).mockResolvedValue(member);
+    vi.mocked(service.postForChat).mockResolvedValue({ ...post, tg_post_message_id: 19 });
+    await handleUpdate(callback(`cov:${post.id}`) as any);
+    expect(queued()[0].job).toEqual({ kind: 'cover', userId: 'u1', chatId: -100, postId: post.id, costMessageId: 20 });
+  });
+
+  it('offers a redraw when the cover fails and does not blame the balance for in-flight limits', async () => {
+    const { NoCreditsError } = await import('./openrouter.ts');
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.getOwnedPost).mockResolvedValue(post);
+    vi.mocked(service.makeCover).mockRejectedValue(
+      new NoCreditsError('This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.'),
+    );
+    await runJob({ kind: 'cover', userId: 'u1', chatId: 100, postId: post.id });
+    const [, text, extra] = vi.mocked(telegram.sendMessage).mock.calls.at(-1)!;
+    expect(text).toMatch(/^Обложка: .*несколько запросов/);
+    expect(extra).toEqual({ reply_markup: { inline_keyboard: [[{ text: '🔄 Перерисовать', callback_data: `cov:${post.id}` }]] } });
   });
 
   it('explains a timeout', async () => {
@@ -442,5 +511,34 @@ describe('runJob', () => {
     vi.mocked(service.writePost).mockRejectedValue(Object.assign(new Error('t'), { name: 'TimeoutError' }));
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     expect(vi.mocked(telegram.sendMessage).mock.calls.at(-1)?.[1]).toContain('Не успел');
+  });
+
+  it('shares a post delivered to a group with all members', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue(post);
+    await runJob({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+    expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: -100, tg_post_message_id: 10, shared_chat_id: -100 });
+  });
+});
+
+describe('deliverPost', () => {
+  it('a preview leaves the post bound to the chat it lives in', async () => {
+    await deliverPost(42, { ...post, tg_chat_id: -100, tg_post_message_id: 7 }, false);
+    expect(telegram.sendHtml).toHaveBeenCalledWith(42, expect.any(String), expect.anything());
+    expect(service.setTelegramMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('showCoverInTelegram', () => {
+  it('puts the cover into the post message the bot delivered', async () => {
+    const shown = await showCoverInTelegram({ ...post, tg_chat_id: -100, tg_post_message_id: 10, cover_path: 'p/1.png' });
+    expect(shown).toBe(true);
+    expect(telegram.editMessageText).toHaveBeenCalledWith(
+      -100,
+      10,
+      expect.any(String),
+      expect.objectContaining({ link_preview_options: expect.objectContaining({ url: 'https://cdn/p/1.png' }) }),
+    );
+    expect(await showCoverInTelegram({ ...post, tg_post_message_id: null, cover_path: 'p/1.png' })).toBe(false);
   });
 });
