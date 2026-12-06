@@ -30,7 +30,7 @@ export interface Post {
   id: string;
   user_id: string;
   parent_id: string | null;
-  source: 'web' | 'telegram';
+  source: 'web' | 'telegram' | 'agent';
   request: string;
   text: string;
   check_text: string | null;
@@ -42,12 +42,13 @@ export interface Post {
   tg_cover_message_id: number | null;
   channel_message_id: number | null;
   published_at: string | null;
+  shared_chat_id: number | null;
   created_at: string;
 }
 export type PostDto = Post & { cover_url: string | null };
 type Source = Post['source'];
 type Kind = 'post' | 'edit' | 'topics' | 'factcheck' | 'cover_prompt' | 'cover_image' | 'transcribe';
-type TelegramFields = Partial<Pick<Post, 'tg_chat_id' | 'tg_post_message_id' | 'tg_cover_message_id'>>;
+type TelegramFields = Partial<Pick<Post, 'tg_chat_id' | 'tg_post_message_id' | 'tg_cover_message_id' | 'shared_chat_id'>>;
 
 export const DEFAULT_TEXT_MODELS = 'anthropic/claude-sonnet-5.5,openai/gpt-6.1-terra';
 export const DEFAULT_IMAGE_MODELS = 'google/gemini-3-pro-image,google/gemini-3.1-flash-image';
@@ -128,6 +129,7 @@ export async function editPost(m: Member, post: Post, instruction: string, sourc
     cover_path: post.cover_path,
     tg_chat_id: post.tg_chat_id,
     tg_cover_message_id: post.tg_cover_message_id,
+    shared_chat_id: post.shared_chat_id,
   });
 }
 
@@ -266,4 +268,42 @@ export async function postByTelegramMessage(chatId: number, messageId: number): 
   );
   if (!row) return null;
   return { post: row, kind: row.tg_post_message_id === messageId ? 'post' : 'cover' };
+}
+
+/** Posts a member's agent may see: her own and every shared one (delivered to a group). See ADR-013. */
+// ponytail: loads all visible posts (hundreds at two members); the memory part moves search into SQL with pgvector.
+export async function visiblePosts(userId: string): Promise<Post[]> {
+  if (!/^[\w-]+$/.test(userId)) return []; // the id goes into a PostgREST filter string
+  return must(
+    await db.from('posts').select('*').or(`user_id.eq.${userId},shared_chat_id.not.is.null`).order('created_at').limit(2000),
+  );
+}
+
+/** A draft or a new version from a member's agent (MCP). Like an edit in the bot, a version keeps the author, cover and group. */
+export async function saveAgentVersion(callerId: string, raw: string, request: string | undefined, parent: Post | null): Promise<Post> {
+  const { text, check } = normalizePost(raw);
+  if (!text) throw new UserError('Пустой текст поста');
+  return insertPost({
+    id: crypto.randomUUID(),
+    user_id: parent?.user_id ?? callerId,
+    parent_id: parent?.id ?? null,
+    source: 'agent',
+    request: request?.trim() || parent?.request || '',
+    text,
+    check_text: check ?? parent?.check_text ?? null,
+    cover_prompt: parent?.cover_prompt ?? null,
+    cover_path: parent?.cover_path ?? null,
+    tg_chat_id: parent?.tg_chat_id ?? null,
+    tg_cover_message_id: parent?.tg_cover_message_id ?? null,
+    shared_chat_id: parent?.shared_chat_id ?? null,
+  });
+}
+
+export async function saveFactcheck(postId: string, report: string) {
+  must(await db.from('posts').update({ factcheck: report }).eq('id', postId));
+}
+
+/** Makes every version of a post visible to all members (sent to the team group). */
+export async function shareChain(ids: string[], chatId: number) {
+  must(await db.from('posts').update({ shared_chat_id: chatId }).in('id', ids));
 }

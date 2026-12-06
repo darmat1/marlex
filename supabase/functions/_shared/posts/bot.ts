@@ -156,11 +156,26 @@ async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise
 
 // The post goes out exactly as the channel will show it; buttons, «Проверка» and the cost sit in the next message.
 // Covers are drawn only from its button (~$0.15 each): drafts Ksyusha drops should not pay for one.
-async function deliverPost(chatId: number, post: service.Post) {
+export async function deliverPost(chatId: number, post: service.Post) {
   const sent = await sendLong(chatId, post.text, post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {});
-  await service.setTelegramMessages(post.id, { tg_chat_id: chatId, tg_post_message_id: sent.message_id });
+  // A post delivered to a group is shared: every member and her agent see it (ADR-013).
+  await service.setTelegramMessages(post.id, {
+    tg_chat_id: chatId,
+    tg_post_message_id: sent.message_id,
+    ...(chatId < 0 ? { shared_chat_id: chatId } : {}),
+  });
   const info = checkMessage(post.check_text, await costFooter(post)) || 'Пост готов.';
   await sendLong(chatId, info, { reply_markup: postKeyboard(post.id) });
+}
+
+/** Puts the post's cover into the Telegram message the bot delivered, if there is one (MCP make_cover). */
+export async function showCoverInTelegram(post: service.Post): Promise<boolean> {
+  if (!post.tg_chat_id || !post.tg_post_message_id || !post.cover_path) return false;
+  await editMessageText(post.tg_chat_id, post.tg_post_message_id, toTelegramHtml(post.text), {
+    parse_mode: 'HTML',
+    link_preview_options: coverPreview(post.cover_path),
+  });
+  return true;
 }
 
 export async function runJob(job: Job): Promise<void> {

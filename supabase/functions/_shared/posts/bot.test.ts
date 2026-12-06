@@ -61,7 +61,7 @@ vi.stubGlobal('EdgeRuntime', { waitUntil });
 const access = await import('./access.ts');
 const service = await import('./service.ts');
 const telegram = await import('./telegram.ts');
-const { handleBotRequest, handleUpdate, runJob } = await import('./bot.ts');
+const { handleBotRequest, handleUpdate, runJob, showCoverInTelegram } = await import('./bot.ts');
 
 const JOB_URL = 'https://ref.supabase.co/functions/v1/posts-bot/job';
 const BOT_ID = 777;
@@ -511,5 +511,26 @@ describe('runJob', () => {
     vi.mocked(service.writePost).mockRejectedValue(Object.assign(new Error('t'), { name: 'TimeoutError' }));
     await runJob({ kind: 'post', userId: 'u1', chatId: 100, request: 'тема' });
     expect(vi.mocked(telegram.sendMessage).mock.calls.at(-1)?.[1]).toContain('Не успел');
+  });
+
+  it('shares a post delivered to a group with all members', async () => {
+    vi.mocked(access.getMember).mockResolvedValue(member);
+    vi.mocked(service.writePost).mockResolvedValue(post);
+    await runJob({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
+    expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: -100, tg_post_message_id: 10, shared_chat_id: -100 });
+  });
+});
+
+describe('showCoverInTelegram', () => {
+  it('puts the cover into the post message the bot delivered', async () => {
+    const shown = await showCoverInTelegram({ ...post, tg_chat_id: -100, tg_post_message_id: 10, cover_path: 'p/1.png' });
+    expect(shown).toBe(true);
+    expect(telegram.editMessageText).toHaveBeenCalledWith(
+      -100,
+      10,
+      expect.any(String),
+      expect.objectContaining({ link_preview_options: expect.objectContaining({ url: 'https://cdn/p/1.png' }) }),
+    );
+    expect(await showCoverInTelegram({ ...post, tg_post_message_id: null, cover_path: 'p/1.png' })).toBe(false);
   });
 });
