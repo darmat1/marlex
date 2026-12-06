@@ -21,7 +21,7 @@ app.use(
   })
 );
 
-// OAuth discovery for the members' agents (MCP, ADR-013). Registered before the /api/auth/** catch-all,
+// OAuth discovery for the members' agents (MCP, ADR-013). Registered before the /api/auth/* catch-all,
 // which answers 404 for these server-only endpoints.
 const authServerMetadata = oauthProviderAuthServerMetadata(auth);
 const openIdMetadata = oauthProviderOpenIdConfigMetadata(auth);
@@ -30,7 +30,7 @@ app.get('/.well-known/openid-configuration/api/auth', (c) => openIdMetadata(c.re
 app.get('/api/auth/.well-known/openid-configuration', (c) => openIdMetadata(c.req.raw));
 
 // Better Auth handler
-app.on(['POST', 'GET'], '/api/auth/**', (c) => {
+app.on(['POST', 'GET'], '/api/auth/*', (c) => {
   return auth.handler(c.req.raw);
 });
 

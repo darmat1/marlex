@@ -20,4 +20,9 @@ describe('OAuth discovery for MCP clients', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ kind });
   });
+
+  // Hono's '/api/auth/**' stopped matching once these routes were added, and every sign-in got a 404.
+  it.each(['/api/auth/ok', '/api/auth/jwks', '/api/auth/sign-in/email', '/api/auth/oauth2/authorize'])('%s still reaches better-auth', async (path) => {
+    expect(await (await app.request(path)).text()).toBe('auth handler');
+  });
 });
