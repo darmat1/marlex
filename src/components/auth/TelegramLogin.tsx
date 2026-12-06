@@ -46,6 +46,8 @@ export const TelegramLogin: React.FC = () => {
           body: { code: req.code, secret: req.secret },
         });
         if (stopped) return;
+        // Signing in for an agent (OAuth): the poll answers with a redirect and the client plugin is already navigating.
+        if ((data as { redirect?: boolean } | null)?.redirect) return;
         if (data?.status === 'ok') return window.location.reload();
         if (data?.status === 'denied') {
           setReq(null);
