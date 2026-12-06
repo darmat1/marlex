@@ -151,7 +151,8 @@ export async function sharePost(c: Caller, a: { post_id: string; to: 'preview' |
   if (a.to === 'preview') {
     const chatId = await telegramIdOf(c.userId);
     if (!chatId) throw new service.UserError('Привяжи Telegram, чтобы получать превью');
-    await deliverPost(chatId, post);
+    // A preview must not take the post away from the chat it lives in (the group, or another member's chat).
+    await deliverPost(chatId, post, !post.tg_chat_id || post.tg_chat_id === chatId);
     return text('Отправил превью тебе в личку с ботом.');
   }
   const group = Number(env('POSTS_TEAM_CHAT_ID'));

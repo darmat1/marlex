@@ -275,7 +275,7 @@ export async function postByTelegramMessage(chatId: number, messageId: number): 
 export async function visiblePosts(userId: string): Promise<Post[]> {
   if (!/^[\w-]+$/.test(userId)) return []; // the id goes into a PostgREST filter string
   return must(
-    await db.from('posts').select('*').or(`user_id.eq.${userId},shared_chat_id.not.is.null`).order('created_at').limit(2000),
+    await db.from('posts').select('*').or(`user_id.eq.${userId},shared_chat_id.not.is.null`).order('created_at', { ascending: false }).limit(2000),
   );
 }
 

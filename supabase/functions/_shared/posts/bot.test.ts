@@ -61,7 +61,7 @@ vi.stubGlobal('EdgeRuntime', { waitUntil });
 const access = await import('./access.ts');
 const service = await import('./service.ts');
 const telegram = await import('./telegram.ts');
-const { handleBotRequest, handleUpdate, runJob, showCoverInTelegram } = await import('./bot.ts');
+const { deliverPost, handleBotRequest, handleUpdate, runJob, showCoverInTelegram } = await import('./bot.ts');
 
 const JOB_URL = 'https://ref.supabase.co/functions/v1/posts-bot/job';
 const BOT_ID = 777;
@@ -518,6 +518,14 @@ describe('runJob', () => {
     vi.mocked(service.writePost).mockResolvedValue(post);
     await runJob({ kind: 'post', userId: 'u1', chatId: -100, request: 'тема' });
     expect(service.setTelegramMessages).toHaveBeenCalledWith(post.id, { tg_chat_id: -100, tg_post_message_id: 10, shared_chat_id: -100 });
+  });
+});
+
+describe('deliverPost', () => {
+  it('a preview leaves the post bound to the chat it lives in', async () => {
+    await deliverPost(42, { ...post, tg_chat_id: -100, tg_post_message_id: 7 }, false);
+    expect(telegram.sendHtml).toHaveBeenCalledWith(42, expect.any(String), expect.anything());
+    expect(service.setTelegramMessages).not.toHaveBeenCalled();
   });
 });
 

@@ -156,14 +156,17 @@ async function costFooter(post: Pick<service.Post, 'id' | 'parent_id'>): Promise
 
 // The post goes out exactly as the channel will show it; buttons, «Проверка» and the cost sit in the next message.
 // Covers are drawn only from its button (~$0.15 each): drafts Ksyusha drops should not pay for one.
-export async function deliverPost(chatId: number, post: service.Post) {
+// bind = false: a preview only; replies and the cover stay with the chat the post lives in.
+export async function deliverPost(chatId: number, post: service.Post, bind = true) {
   const sent = await sendLong(chatId, post.text, post.cover_path ? { link_preview_options: coverPreview(post.cover_path) } : {});
   // A post delivered to a group is shared: every member and her agent see it (ADR-013).
-  await service.setTelegramMessages(post.id, {
-    tg_chat_id: chatId,
-    tg_post_message_id: sent.message_id,
-    ...(chatId < 0 ? { shared_chat_id: chatId } : {}),
-  });
+  if (bind) {
+    await service.setTelegramMessages(post.id, {
+      tg_chat_id: chatId,
+      tg_post_message_id: sent.message_id,
+      ...(chatId < 0 ? { shared_chat_id: chatId } : {}),
+    });
+  }
   const info = checkMessage(post.check_text, await costFooter(post)) || 'Пост готов.';
   await sendLong(chatId, info, { reply_markup: postKeyboard(post.id) });
 }

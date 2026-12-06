@@ -123,8 +123,15 @@ describe('share_post', () => {
   it('sends a preview to her own chat and keeps it private', async () => {
     vi.mocked(access.telegramIdOf).mockResolvedValue(42);
     await mcp.sharePost(caller, { post_id: 'p2', to: 'preview' });
-    expect(bot.deliverPost).toHaveBeenCalledWith(42, v2);
+    expect(bot.deliverPost).toHaveBeenCalledWith(42, v2, true);
     expect(service.shareChain).not.toHaveBeenCalled();
+  });
+  it('previews a group post without moving it out of the group', async () => {
+    const shared = post({ id: 'p3', tg_chat_id: -100, tg_post_message_id: 7, shared_chat_id: -100, created_at: '2026-12-05T12:00:00+00:00' });
+    vi.mocked(service.visiblePosts).mockResolvedValue([shared]);
+    vi.mocked(access.telegramIdOf).mockResolvedValue(42);
+    await mcp.sharePost(caller, { post_id: 'p3', to: 'preview' });
+    expect(bot.deliverPost).toHaveBeenCalledWith(42, shared, false);
   });
   it('sends to the team group and shares every version', async () => {
     await mcp.sharePost(caller, { post_id: 'p2', to: 'group' });

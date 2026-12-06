@@ -4,7 +4,10 @@ import { authClient } from '../../lib/auth-client';
 // Consent screen of the OAuth provider (ADR-013): a member lets her own agent (Claude, ChatGPT) work in Marlex for her.
 // better-auth sends the browser here with a signed query; the oauthProviderClient plugin sends it back with the answer.
 export function OAuthConsent() {
-  const clientId = new URLSearchParams(window.location.search).get('client_id') ?? '';
+  const query = new URLSearchParams(window.location.search);
+  const clientId = query.get('client_id') ?? '';
+  // Anyone can register a client and call it "Claude": the site the answer goes back to is what tells them apart.
+  const returnHost = URL.canParse(query.get('redirect_uri') ?? '') ? new URL(query.get('redirect_uri')!).host : '';
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -36,6 +39,11 @@ export function OAuthConsent() {
           Разрешить <b>{name || '…'}</b> работать с Marlex от твоего имени? Агент сможет читать твои и общие посты,
           сохранять черновики, рисовать обложки за счёт твоего ключа OpenRouter и публиковать в канал по твоей команде.
         </p>
+        {returnHost && (
+          <p className="text-xs text-zinc-400 mb-6">
+            После ответа вернёмся на <b>{returnHost}</b>. Разрешай, только если подключаешь агента на этом сайте.
+          </p>
+        )}
         {error && <p className="text-sm text-red-400 mb-4">{error}</p>}
         <div className="flex gap-3">
           <button
